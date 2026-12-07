@@ -673,6 +673,12 @@ struct ControllerOptions : OptionCategoryBase {
 	char szMapping[1024];
 	/** @brief Configure gamepad joysticks deadzone */
 	float fDeadzone;
+#ifdef __N64__
+	/** @brief v0.9.6: el heroe se mueve con la cruceta y la palanca hace lo de la cruceta */
+	OptionEntryBoolean n64DpadMove;
+	/** @brief v0.9.6: Z y L intercambiados */
+	OptionEntryBoolean n64SwapZL;
+#endif
 #ifdef __vita__
 	/** @brief Enable input via rear touchpad */
 	bool bRearTouch;

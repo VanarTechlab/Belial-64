@@ -59,11 +59,29 @@ void CycleColors(int from, int to)
 	std::rotate(logical_palette.begin() + from, logical_palette.begin() + from + 1, logical_palette.begin() + to + 1);
 	std::rotate(system_palette.begin() + from, system_palette.begin() + from + 1, system_palette.begin() + to + 1);
 
+#ifdef __N64__
+	// v0.9.6 prueba 7: el mismo giro de la tabla de mezclas (64 KiB) con copias de memoria en vez de std::rotate
+	// generico. MEDIDO (prueba 6): el ciclo de colores costaba 3-4,6 ms por imagen en las cuevas. Resultado identico.
+	{
+		const int n = to - from; // elementos que se desplazan (el primero va al final)
+		for (auto &palette : paletteTransparencyLookup) {
+			uint8_t *p = &palette[from];
+			const uint8_t first = p[0];
+			memmove(p, p + 1, static_cast<size_t>(n));
+			p[n] = first;
+		}
+		uint8_t row[256];
+		memcpy(row, paletteTransparencyLookup[from], sizeof row);
+		memmove(paletteTransparencyLookup[from], paletteTransparencyLookup[from + 1], static_cast<size_t>(n) * sizeof row);
+		memcpy(paletteTransparencyLookup[to], row, sizeof row);
+	}
+#else
 	for (auto &palette : paletteTransparencyLookup) {
 		std::rotate(std::begin(palette) + from, std::begin(palette) + from + 1, std::begin(palette) + to + 1);
 	}
 
 	std::rotate(&paletteTransparencyLookup[from][0], &paletteTransparencyLookup[from + 1][0], &paletteTransparencyLookup[to + 1][0]);
+#endif
 
 #if DEVILUTIONX_PALETTE_TRANSPARENCY_BLACK_16_LUT
 	UpdateTransparencyLookupBlack16(from, to);
@@ -80,11 +98,28 @@ void CycleColorsReverse(int from, int to)
 	std::rotate(logical_palette.begin() + from, logical_palette.begin() + to, logical_palette.begin() + to + 1);
 	std::rotate(system_palette.begin() + from, system_palette.begin() + to, system_palette.begin() + to + 1);
 
+#ifdef __N64__
+	// v0.9.6 prueba 7: igual que CycleColors pero al reves (el ultimo va al principio)
+	{
+		const int n = to - from;
+		for (auto &palette : paletteTransparencyLookup) {
+			uint8_t *p = &palette[from];
+			const uint8_t last = p[n];
+			memmove(p + 1, p, static_cast<size_t>(n));
+			p[0] = last;
+		}
+		uint8_t row[256];
+		memcpy(row, paletteTransparencyLookup[to], sizeof row);
+		memmove(paletteTransparencyLookup[from + 1], paletteTransparencyLookup[from], static_cast<size_t>(n) * sizeof row);
+		memcpy(paletteTransparencyLookup[from], row, sizeof row);
+	}
+#else
 	for (auto &palette : paletteTransparencyLookup) {
 		std::rotate(std::begin(palette) + from, std::begin(palette) + to, std::begin(palette) + to + 1);
 	}
 
 	std::rotate(&paletteTransparencyLookup[from][0], &paletteTransparencyLookup[to][0], &paletteTransparencyLookup[to + 1][0]);
+#endif
 
 #if DEVILUTIONX_PALETTE_TRANSPARENCY_BLACK_16_LUT
 	UpdateTransparencyLookupBlack16(from, to);

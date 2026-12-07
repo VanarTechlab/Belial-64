@@ -39,6 +39,7 @@ bool loop_movie;
 
 #ifdef __N64__
 extern "C" int n64_play_movie(const char *path, int canSkip);
+void N64FreeFloorSave(); // scrollrt.cpp
 #endif
 void play_movie(const char *pszMovie, bool userCanClose)
 {
@@ -61,6 +62,9 @@ void play_movie(const char *pszMovie, bool userCanClose)
 		path += ".m1v";
 		sound_disable_music(true);
 		stream_stop();
+		// v0.9.8 rc4: la escena del Carnicero va dentro de la partida y daba pantalla azul. Se suelta tambien la
+		// imagen del suelo guardada (~127 KiB a 416x312); el siguiente cuadro la vuelve a crear.
+		N64FreeFloorSave();
 		n64_play_movie(path.c_str(), userCanClose ? 1 : 0);
 		sound_disable_music(false);
 		return;

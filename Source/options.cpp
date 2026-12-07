@@ -554,7 +554,9 @@ void OptionEntryResolution::LoadFromIni(std::string_view category)
 #ifdef __N64__
 	// N64 (f2v29): 400x300 o panoramica 480x270 (para teles 16:9). Los menus van siempre a 640x480.
 	size_ = { ini->getInt(category, "Width", DEFAULT_WIDTH), ini->getInt(category, "Height", DEFAULT_HEIGHT) };
-	if (!((size_.width == 400 && size_.height == 300) || (size_.width == 480 && size_.height == 270)))
+	// v0.9.6 prueba 5: tambien 416x312 y 432x324; prueba 7: 400x300 quitada (un diablo.ini con 400x300 pasa a 416x312)
+	// v0.9.6 prueba 12: solo 416x312 y la panoramica 488x274 (432x324 y 480x270 pasan a 416x312)
+	if (!((size_.width == 416 && size_.height == 312) || (size_.width == 488 && size_.height == 274)))
 		size_ = { DEFAULT_WIDTH, DEFAULT_HEIGHT };
 #else
 	size_ = { ini->getInt(category, "Width", DEFAULT_WIDTH), ini->getInt(category, "Height", DEFAULT_HEIGHT) };
@@ -945,6 +947,22 @@ std::vector<OptionEntryBase *> GameplayOptions::GetEntries()
 	};
 }
 
+#ifdef __N64__
+// v0.9.6: menu "Control" de Belial 64 (cruceta / palanca y Z / L)
+ControllerOptions::ControllerOptions()
+    : OptionCategoryBase("Controller", N_("Control"), N_("Control Settings"))
+    , n64DpadMove("N64DpadMove", OptionEntryFlags::None, N_("Move with D-Pad"), N_("Move the hero with the D-Pad. The analog stick does what the D-Pad did (menus and shortcuts)."), false)
+    , n64SwapZL("N64SwapZL", OptionEntryFlags::None, N_("Swap Z and L"), N_("L drinks a health potion and Z opens the spell list."), false)
+{
+}
+std::vector<OptionEntryBase *> ControllerOptions::GetEntries()
+{
+	return {
+		&n64DpadMove,
+		&n64SwapZL,
+	};
+}
+#else
 ControllerOptions::ControllerOptions()
     : OptionCategoryBase("Controller", N_("Controller"), N_("Controller Settings"))
 {
@@ -953,6 +971,7 @@ std::vector<OptionEntryBase *> ControllerOptions::GetEntries()
 {
 	return {};
 }
+#endif
 
 NetworkOptions::NetworkOptions()
     : OptionCategoryBase("Network", N_("Network"), N_("Network Settings"))

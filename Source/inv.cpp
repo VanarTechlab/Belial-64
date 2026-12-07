@@ -80,7 +80,11 @@ bool invflag;
  * 47 48 49 50 51 52 53 54
  * @endcode
  */
+#ifdef __N64__
+Rectangle InvRect[] = { // v0.9.6: no constante (cinturon a la izquierda del inventario, N64SetBeltLeft)
+#else
 const Rectangle InvRect[] = {
+#endif
 	// clang-format off
 	//{   X,   Y }, {  W,  H }
 	{ { 132,   2 }, { 58, 59 } }, // helmet
@@ -1189,6 +1193,36 @@ bool CanBePlacedOnBelt(const Player &player, const Item &item)
 	    && item.isUsable();
 }
 
+#ifdef __N64__
+// v0.9.6: con solo el inventario abierto (sin panel de abajo) el cinturon va en 2 columnas x 4 filas a la
+// izquierda del inventario, a la altura de su cuadricula (como el 2x4 de Hellspawn DSi). Las posiciones de
+// InvRect son relativas al panel de abajo, que en el modo interfaz esta en (0, 352): asi el dibujado, el
+// raton, el mando y la caja flotante siguen funcionando sin mas cambios.
+namespace {
+bool n64BeltLeft = false;
+} // namespace
+bool N64BeltLeft() { return n64BeltLeft; }
+void N64SetBeltLeft(bool on)
+{
+	if (on == n64BeltLeft)
+		return;
+	n64BeltLeft = on;
+	for (int i = 0; i < MaxBeltItems; i++) {
+		Rectangle &r = InvRect[i + SLOTXY_BELT_FIRST];
+		if (on) {
+			const Point panel = GetMainPanel().position;
+			const Point inv = GetRightPanel().position;
+			const int col = i % 2, row = i / 2;
+			const int x = inv.x - 8 - 58 + 29 * col; // dos columnas pegadas al borde izquierdo del inventario
+			const int y = inv.y + 222 + 29 * row;    // filas de la cuadricula del inventario
+			r = { { x - panel.x, y - panel.y }, { 29, 29 } };
+		} else {
+			r = { { 205 + 29 * i, 5 }, { 29, 29 } };
+		}
+	}
+}
+#endif
+
 void FreeInvGFX()
 {
 	pInvCels = std::nullopt;
@@ -1304,6 +1338,16 @@ void DrawInvBelt(const Surface &out)
 
 	const Point mainPanelPosition = GetMainPanel().position;
 
+#ifdef __N64__
+	if (N64BeltLeft()) {
+		// v0.9.6: cinturon de 2x4 a la izquierda del inventario: el fondo de cada casilla sale del dibujo
+		// del panel de abajo (la tira del cinturon), casilla por casilla
+		for (int i = 0; i < MaxBeltItems; i++) {
+			const Rectangle &r = InvRect[i + SLOTXY_BELT_FIRST];
+			DrawPanelBox(out, { 205 + 29 * i, 21, 29, 28 }, mainPanelPosition + Displacement { r.position.x, r.position.y });
+		}
+	} else
+#endif
 	DrawPanelBox(out, { 205, 21, 232, 28 }, mainPanelPosition + Displacement { 205, 5 });
 
 	const Player &myPlayer = *InspectPlayer;

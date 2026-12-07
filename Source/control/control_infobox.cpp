@@ -31,6 +31,9 @@ StringOrView FloatingInfoString;
 // f2v56: si no es nulo, el texto del cuadro del panel se dibuja aqui (capa propia a tamano del juego)
 const Surface *N64InfoTextOut = nullptr;
 extern "C" void n64_infotext_set(const char *text, int r, int g, int b);
+extern bool N64UiMode;              // scrollrt.cpp
+extern Rectangle N64OverlayWindow;  // scrollrt.cpp, v0.9.6
+extern bool N64SolidHalfRect;       // primitive_render.cpp, v0.9.8
 #endif
 
 namespace {
@@ -284,19 +287,39 @@ void PrintFloatingInfo(const Surface &out)
 
 	Rectangle floatingInfoBox = GetFloatingInfoRect(lineHeight, textSpacing);
 
+#ifdef __N64__
+	// v0.9.6: en la capa de 640x480 solo se ve el trozo N64OverlayWindow (paneles ampliados)
+	const int n64MinX = N64UiMode ? std::max(0, N64OverlayWindow.position.x) : 0;
+	const int n64MaxX = N64UiMode ? std::min(640, N64OverlayWindow.position.x + N64OverlayWindow.size.width) : GetScreenWidth();
+	floatingInfoBox.position.x = std::clamp(floatingInfoBox.position.x, n64MinX + hPadding, std::max(n64MinX + hPadding, n64MaxX - (floatingInfoBox.size.width + hPadding)));
+#else
 	// Prevent the floating info box from going off-screen horizontally
 	floatingInfoBox.position.x = std::clamp(floatingInfoBox.position.x, hPadding, GetScreenWidth() - (floatingInfoBox.size.width + hPadding));
+#endif
 
 	const int spriteH = GetHoverSpriteHeight();
 	const int anchorY = floatingInfoBox.position.y;
 
 	// Prevent the floating info box from going off-screen vertically
 	floatingInfoBox.position.y = ClampAboveOrBelow(anchorY, spriteH, floatingInfoBox.size.height, vPadding, verticalSpacing);
+#ifdef __N64__
+	if (N64UiMode) {
+		const int n64MinY = std::max(0, N64OverlayWindow.position.y) + vPadding;
+		const int n64MaxY = std::min(480, N64OverlayWindow.position.y + N64OverlayWindow.size.height) - floatingInfoBox.size.height - vPadding;
+		floatingInfoBox.position.y = std::clamp(floatingInfoBox.position.y, n64MinY, std::max(n64MinY, n64MaxY));
+	}
+#endif
 
 	SpeakText(FloatingInfoString);
 
+#ifdef __N64__
+	N64SolidHalfRect = true; // v0.9.8: fondo negro opaco
+#endif
 	for (int i = 0; i < 3; i++)
 		DrawHalfTransparentRectTo(out, floatingInfoBox.position.x - hPadding, floatingInfoBox.position.y - vPadding, floatingInfoBox.size.width + (hPadding * 2), floatingInfoBox.size.height + (vPadding * 2));
+#ifdef __N64__
+	N64SolidHalfRect = false;
+#endif
 	DrawHalfTransparentVerticalLine(out, { floatingInfoBox.position.x - hPadding - 1, floatingInfoBox.position.y - vPadding - 1 }, floatingInfoBox.size.height + (vPadding * 2) + 2, PAL16_GRAY + 10);
 	DrawHalfTransparentVerticalLine(out, { floatingInfoBox.position.x + hPadding + floatingInfoBox.size.width, floatingInfoBox.position.y - vPadding - 1 }, floatingInfoBox.size.height + (vPadding * 2) + 2, PAL16_GRAY + 10);
 	DrawHalfTransparentHorizontalLine(out, { floatingInfoBox.position.x - hPadding, floatingInfoBox.position.y - vPadding - 1 }, floatingInfoBox.size.width + (hPadding * 2), PAL16_GRAY + 10);

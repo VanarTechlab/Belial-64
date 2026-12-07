@@ -22,6 +22,28 @@
 #endif
 
 namespace devilution {
+#ifdef __N64__
+// v0.9.6 prueba 8 (paredes guardadas): con N64ClxMeasure no se dibuja nada; se anota el rectangulo que ocuparia
+// cada sprite (jugador, monstruos, proyectiles, objetos animados) para redibujar solo esas zonas (scrollrt.cpp).
+bool N64ClxMeasure = false;
+constexpr int N64ClxMaxRects = 64;
+int N64ClxRectX0[N64ClxMaxRects], N64ClxRectY0[N64ClxMaxRects], N64ClxRectX1[N64ClxMaxRects], N64ClxRectY1[N64ClxMaxRects];
+int N64ClxRectCount = 0;
+bool N64ClxRectOverflow = false;
+void N64ClxRecord(Point position, int width, int height)
+{
+	// position = esquina de abajo a la izquierda (fila de abajo incluida); 2 pixeles de margen (contorno)
+	if (N64ClxRectCount >= N64ClxMaxRects) {
+		N64ClxRectOverflow = true;
+		return;
+	}
+	N64ClxRectX0[N64ClxRectCount] = position.x - 2;
+	N64ClxRectY0[N64ClxRectCount] = position.y - height - 2;
+	N64ClxRectX1[N64ClxRectCount] = position.x + width + 2;
+	N64ClxRectY1[N64ClxRectCount] = position.y + 3;
+	N64ClxRectCount++;
+}
+#endif
 namespace {
 
 /**
@@ -219,6 +241,12 @@ void DoRenderBackwards(
     const Surface &out, Point position, const uint8_t *src, size_t srcSize,
     unsigned srcWidth, unsigned srcHeight, BlitFn &&blitFn)
 {
+#ifdef __N64__
+	if (N64ClxMeasure) {
+		N64ClxRecord(position, static_cast<int>(srcWidth), static_cast<int>(srcHeight));
+		return;
+	}
+#endif
 	if (position.y < 0 || position.y + 1 >= static_cast<int>(out.h() + srcHeight))
 		return;
 	const ClipX clipX = CalculateClipX(position.x, srcWidth, out);
@@ -405,6 +433,12 @@ void UpdateOutlinePixelsCache(ClxSprite sprite)
 template <bool SkipColorIndexZero>
 void RenderClxOutline(const Surface &out, Point position, ClxSprite sprite, uint8_t color)
 {
+#ifdef __N64__
+	if (N64ClxMeasure) {
+		N64ClxRecord(position, static_cast<int>(sprite.width()), static_cast<int>(sprite.height()));
+		return;
+	}
+#endif
 	UpdateOutlinePixelsCache<SkipColorIndexZero>(sprite);
 	--position.x;
 	position.y -= sprite.height();

@@ -502,6 +502,18 @@ void selhero_Init()
 	SELHERO_DIALOG_HERO_IMG = heroImg.get();
 	vecSelHeroDialog.push_back(std::move(heroImg));
 
+#ifdef __N64__
+	// v0.9.6 prueba 13: estadisticas en letra de 16 (antes 12); filas de 24 que acaban donde antes
+	const UiFlags labelFlags = UiFlags::FontSize16 | UiFlags::ColorUiSilverDark | UiFlags::AlignRight;
+	const UiFlags valueFlags = UiFlags::FontSize16 | UiFlags::ColorUiSilverDark | UiFlags::AlignCenter;
+	const int labelX = uiPosition.x + 35;
+	const int valueX = uiPosition.x + 157;
+	const int labelWidth = 116;
+	const int valueWidth = 44;
+	const int statHeight = 24;
+	const int levelY = uiPosition.y + 318;
+	const int firstStatY = uiPosition.y + 346;
+#else
 	const UiFlags labelFlags = UiFlags::FontSize12 | UiFlags::ColorUiSilverDark | UiFlags::AlignRight;
 	const UiFlags valueFlags = UiFlags::FontSize12 | UiFlags::ColorUiSilverDark | UiFlags::AlignCenter;
 	const int labelX = uiPosition.x + 39;
@@ -509,9 +521,12 @@ void selhero_Init()
 	const int labelWidth = 110;
 	const int valueWidth = 40;
 	const int statHeight = 21;
+	const int levelY = uiPosition.y + 323;
+	const int firstStatY = uiPosition.y + 358;
+#endif
 
-	vecSelHeroDialog.push_back(std::make_unique<UiArtText>(_("Level:").data(), MakeSdlRect(labelX, uiPosition.y + 323, labelWidth, statHeight), labelFlags));
-	vecSelHeroDialog.push_back(std::make_unique<UiArtText>(textStats[0], MakeSdlRect(valueX, uiPosition.y + 323, valueWidth, statHeight), valueFlags));
+	vecSelHeroDialog.push_back(std::make_unique<UiArtText>(_("Level:").data(), MakeSdlRect(labelX, levelY, labelWidth, statHeight), labelFlags));
+	vecSelHeroDialog.push_back(std::make_unique<UiArtText>(textStats[0], MakeSdlRect(valueX, levelY, valueWidth, statHeight), valueFlags));
 
 	const char *statLabels[] {
 		_("Strength:").data(), _("Magic:").data(), _("Dexterity:").data(), _("Vitality:").data(),
@@ -519,7 +534,7 @@ void selhero_Init()
 		_("Savegame:").data()
 #endif
 	};
-	int statY = uiPosition.y + 358;
+	int statY = firstStatY;
 	for (size_t i = 0; i < sizeof(statLabels) / sizeof(statLabels[0]); ++i) {
 		vecSelHeroDialog.push_back(std::make_unique<UiArtText>(statLabels[i], MakeSdlRect(labelX, statY, labelWidth, statHeight), labelFlags));
 		vecSelHeroDialog.push_back(std::make_unique<UiArtText>(textStats[i + 1], MakeSdlRect(valueX, statY, valueWidth, statHeight), valueFlags));

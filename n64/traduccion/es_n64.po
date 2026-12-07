@@ -12256,3 +12256,22 @@ msgstr "Guardar oro ({:s})"
 #. v0.9.0 (Belial 64): menu de Gillian, oro del alijo al monedero
 msgid "Withdraw gold ({:s})"
 msgstr "Sacar oro ({:s})"
+
+#. v0.9.6: menu Control de Belial 64
+msgid "Control"
+msgstr "Control"
+
+msgid "Control Settings"
+msgstr "Ajustes de control"
+
+msgid "Move with D-Pad"
+msgstr "Mover con la cruceta"
+
+msgid "Move the hero with the D-Pad. The analog stick does what the D-Pad did (menus and shortcuts)."
+msgstr "El héroe se mueve con la cruceta. La palanca hace lo que hacía la cruceta (menús y atajos)."
+
+msgid "Swap Z and L"
+msgstr "Intercambiar Z y L"
+
+msgid "L drinks a health potion and Z opens the spell list."
+msgstr "L bebe una poción de vida y Z abre la lista de hechizos."

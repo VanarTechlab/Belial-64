@@ -49,7 +49,28 @@ inline DVL_NO_INLINE DVL_ATTRIBUTE_HOT void BlitFillWithMap(uint8_t *dst, unsign
 inline DVL_NO_INLINE DVL_ATTRIBUTE_HOT void BlitPixelsWithMap(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, unsigned length, const uint8_t *DVL_RESTRICT colorMap)
 {
 	DVL_ASSUME(length != 0);
+#ifdef __N64__
+	// v0.9.6 prueba 11: de 8 en 8. MEDIDO (prueba 10): ~95% del tiempo de las paredes es "luz tabla" y el bucle
+	// de un byte salia a ~7 ciclos por pixel (282304 px en 20,8 ms en las cuevas). Leer los 8 primero deja
+	// que el compilador separe cada carga de su uso (sin esperas) y reparte el coste del salto entre 8.
+	while (length >= 8) {
+		const unsigned s0 = src[0], s1 = src[1], s2 = src[2], s3 = src[3];
+		const unsigned s4 = src[4], s5 = src[5], s6 = src[6], s7 = src[7];
+		const uint8_t c0 = colorMap[s0], c1 = colorMap[s1], c2 = colorMap[s2], c3 = colorMap[s3];
+		const uint8_t c4 = colorMap[s4], c5 = colorMap[s5], c6 = colorMap[s6], c7 = colorMap[s7];
+		dst[0] = c0; dst[1] = c1; dst[2] = c2; dst[3] = c3;
+		dst[4] = c4; dst[5] = c5; dst[6] = c6; dst[7] = c7;
+		src += 8;
+		dst += 8;
+		length -= 8;
+	}
+	while (length != 0) {
+		*dst++ = colorMap[*src++];
+		length--;
+	}
+#else
 	std::transform(DEVILUTIONX_BLIT_EXECUTION_POLICY src, src + length, dst, [colorMap](uint8_t srcColor) { return colorMap[srcColor]; });
+#endif
 }
 
 struct BlitWithMap {

@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "engine/point.hpp"
+#include "engine/rectangle.hpp"
 #include "engine/size.hpp"
 #include "engine/surface.hpp"
 #include "utils/palette_blending.hpp"
@@ -165,7 +166,10 @@ void DrawHalfTransparentVerticalLine(const Surface &out, Point from, int height,
 // f2v50: en la capa de 640x480 de la N64 no hay nada debajo con que mezclar: se dibuja una trama
 // de negro y transparente (indice 0) que el filtro del RDP convierte en un oscurecido del 50 %
 bool N64OverlayDrawing = false;
+// v0.9.8: la caja de descripcion de objetos va siempre en negro opaco (con la trama se veia el escenario detras)
+bool N64SolidHalfRect = false;
 extern "C" int n64_overlay_black(void);
+extern Rectangle N64OverlayWindow; // scrollrt.cpp, v0.9.6
 #endif
 void DrawHalfTransparentRectTo(const Surface &out, int sx, int sy, int width, int height)
 {
@@ -176,11 +180,29 @@ void DrawHalfTransparentRectTo(const Surface &out, int sx, int sy, int width, in
 		const int x1 = std::min(sx + width, out.w());
 		const int y1 = std::min(sy + height, out.h());
 		const auto black = static_cast<uint8_t>(n64_overlay_black());
+		// v0.9.6 prueba 2: la trama solo se mezcla bien si la capa se reduce a la mitad justa (capa entera);
+		// con la capa ampliada se veian cuadritos: entonces fondo negro liso
+		const bool n64Solid = N64SolidHalfRect || N64OverlayWindow.size.width != 640 || N64OverlayWindow.size.height != 480;
 		for (int y = y0; y < y1; y++) {
 			uint8_t *dst = out.at(0, y);
+			if (n64Solid) {
+				if (x1 > x0)
+					memset(dst + x0, black, static_cast<size_t>(x1 - x0));
+				continue;
+			}
 			for (int x = x0 + ((x0 + y) & 1); x < x1; x += 2)
 				dst[x] = black;
 		}
+		return;
+	}
+	if (N64SolidHalfRect) {
+		// en la capa del juego el indice 0 es negro
+		const int x0 = std::max(sx, 0);
+		const int y0 = std::max(sy, 0);
+		const int x1 = std::min(sx + width, out.w());
+		const int y1 = std::min(sy + height, out.h());
+		for (int y = y0; y < y1 && x1 > x0; y++)
+			memset(out.at(x0, y), 0, static_cast<size_t>(x1 - x0));
 		return;
 	}
 #endif

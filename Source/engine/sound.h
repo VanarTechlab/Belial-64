@@ -58,7 +58,7 @@ struct TSnd {
 		[[nodiscard]] bool IsPlaying() const;
 		void Stop();
 		void PlayWithVolumeAndPan(int logVolume, int logUserVolume, int logPan);
-		[[nodiscard]] int GetLength() const { return 0; }
+		[[nodiscard]] int GetLength() const; // v0.9.6: ms (sound_stubs.cpp)
 		void Preload() const; // f2v52: copiarlo ya al cartucho (al cargar el nivel)
 	} DSB;
 

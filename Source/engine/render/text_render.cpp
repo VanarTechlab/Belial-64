@@ -79,10 +79,10 @@ struct FontStack {
 
 ankerl::unordered_dense::map<uint32_t, OwnedFontStack> Fonts;
 
-std::array<int, 6> FontSizes = { 12, 24, 30, 42, 46, 22 };
-constexpr std::array<int, 6> LineHeights = { 12, 26, 38, 42, 50, 22 };
+std::array<int, 7> FontSizes = { 12, 24, 30, 42, 46, 22, 16 };
+constexpr std::array<int, 7> LineHeights = { 12, 26, 38, 42, 50, 22, 16 };
 constexpr int SmallFontTallLineHeight = 16;
-std::array<int, 6> BaseLineOffset = { -3, -2, -3, -6, -7, 3 };
+std::array<int, 7> BaseLineOffset = { -3, -2, -3, -6, -7, 3, -4 };
 
 std::array<const char *, 19> ColorTranslations = {
 	"fonts\\goldui.trn",
@@ -226,6 +226,11 @@ FontStack LoadFont(GameFontTables size, text_color color, uint16_t row)
 	}
 #endif
 
+	if (!font.baseFont.has_value() && size == GameFont16) {
+		// v0.9.6 prueba 13: sin los archivos 16-xx.clx en la SD se sigue con la de 12
+		GetFontPath(GameFont12, row, ".clx", &path[0]);
+		font.baseFont = LoadOptionalClx(path);
+	}
 	if (!font.baseFont.has_value()) {
 		LogError("Error loading font: {}", path);
 	}
@@ -376,7 +381,7 @@ bool ContainsSmallFontTallCodepoints(std::string_view text)
 
 int GetLineHeight(std::string_view fmt, DrawStringFormatArg *args, std::size_t argsLen, GameFontTables fontIndex)
 {
-	constexpr std::array<int, 6> LineHeights = { 12, 26, 38, 42, 50, 22 };
+	constexpr std::array<int, 7> LineHeights = { 12, 26, 38, 42, 50, 22, 16 };
 	if (fontIndex == GameFont12 && IsSmallFontTall()) {
 		FmtArgParser fmtArgParser { fmt, args, argsLen };
 		std::string_view rest = fmt;

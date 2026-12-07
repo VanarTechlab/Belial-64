@@ -93,6 +93,9 @@
 #include "utils/utf8.hpp"
 
 namespace devilution {
+#ifdef __N64__
+bool N64PanelsOnly(); // scrollrt.cpp, v0.9.6: sin panel de abajo la descripcion va en la caja flotante
+#endif
 
 Item Items[MAXITEMS + 1];
 uint8_t ActiveItems[MAXITEMS];
@@ -1631,15 +1634,20 @@ void ItemDoppel()
 		idoppely = 16;
 }
 
+#ifdef __N64__
+#define N64_FLOATING_INFO (*GetOptions().Gameplay.floatingInfoBox || N64PanelsOnly())
+#else
+#define N64_FLOATING_INFO (*GetOptions().Gameplay.floatingInfoBox)
+#endif
 void AddItemInfoBoxString(const std::string_view str)
 {
-	const bool floatingInfoBoxEnabled = *GetOptions().Gameplay.floatingInfoBox;
+	const bool floatingInfoBoxEnabled = N64_FLOATING_INFO;
 	AddInfoBoxString(str, floatingInfoBoxEnabled);
 }
 
 void AddItemInfoBoxString(std::string &&str)
 {
-	const bool floatingInfoBoxEnabled = *GetOptions().Gameplay.floatingInfoBox;
+	const bool floatingInfoBoxEnabled = N64_FLOATING_INFO;
 	AddInfoBoxString(std::move(str), floatingInfoBoxEnabled);
 }
 

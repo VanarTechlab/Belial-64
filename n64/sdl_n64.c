@@ -31,7 +31,7 @@
 /* v0.8.5: version para publicar. 1 = sin registro en la SD (solo se guarda si hay un error grave), sin
    lineas de estado, sin vigilante ni detector de pantalla negra, sin --verbose. 0 = version de pruebas. */
 #ifndef N64_RELEASE
-#define N64_RELEASE 1
+#define N64_RELEASE 1 /* v0.9.8: version publicada, sin registro */
 #endif
 static int log_crash; /* hay un error grave: volcar a la SD las ultimas lineas de la pantalla */
 /* ---------------- registro de mensajes (stdout/stderr) ---------------- */
@@ -205,8 +205,8 @@ void n64_paso(const char *fmt, ...)
     vsnprintf(t, sizeof t, fmt, ap);
     va_end(ap);
     n64_log("PASO %s (libre %d KiB)", t, n64_heap_free_kib());
-    if (!N64_RELEASE)
-        n64_log_flush();
+    /* v0.9.8 rc4: ya no se vuelca a la SD en cada paso. MEDIDO (v0.9.6 pruebas 12-13): con cientos de
+       escrituras del registro durante la carga la SD de la EverDrive se quedaba colgada; sin registro, no. */
 }
 void n64_zona(int on);
 void n64_zona(int on)
@@ -2012,14 +2012,15 @@ int SDL_SoftStretch(SDL_Surface *src, SDL_Rect *srcrect, SDL_Surface *dst, SDL_R
 /* Vista alejada (como en Hellspawn): el juego dibuja a GAME_W x GAME_H y el RDP lo
    reduce a la pantalla de 320x240 con suavizado. 400x300 = 0,8 de escala. */
 #ifndef N64_GAME_W
-#define N64_GAME_W 400
-#define N64_GAME_H 300
+#define N64_GAME_W 416 /* v0.9.6 prueba 7: 416x312 por defecto (400x300 quitada; MEDIDO: mismos fps) */
+#define N64_GAME_H 312
 #endif
 SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags)
 {
     (void)bpp; (void)flags;
     /* la N64 trabaja a 320x240: asi el motor no reserva una superficie intermedia para escalar */
-    if (!((w == N64_GAME_W && h == N64_GAME_H) || (w == 480 && h == 270) || (w == 640 && h == 480))) {
+    /* v0.9.6 prueba 5: tambien 416x312 y 432x324 (algo mas de vista; caben las dos imagenes del doble bufer) */
+    if (!((w == N64_GAME_W && h == N64_GAME_H) || (w == 488 && h == 274) || (w == 640 && h == 480))) {
         w = N64_GAME_W;
         h = N64_GAME_H;
     }
@@ -2101,8 +2102,10 @@ SDL_Surface *SDL_GetVideoSurface(void) { return video_ready ? &video_surface : N
 /* f2v23: tres tamanos a elegir en Ajustes > Graficos > Resolucion (desde el menu principal) */
 static SDL_Rect mode_game = { 0, 0, N64_GAME_W, N64_GAME_H };
 /* f2v29: 400x300 y panoramica 480x270 (16:9, la tele la estira); los menus van a 640x480 */
-static SDL_Rect mode_wide = { 0, 0, 480, 270 };
-static SDL_Rect *mode_list[4] = { &mode_game, &mode_wide, NULL, NULL };
+/* v0.9.6 prueba 12: solo dos: 416x312 (por defecto) y panoramica 488x274 (16:9, un 3% mas de pixeles que 416x312;
+   antes 480x270). 432x324 quitada. */
+static SDL_Rect mode_wide = { 0, 0, 488, 274 };
+static SDL_Rect *mode_list[5] = { &mode_game, &mode_wide, NULL, NULL, NULL };
 SDL_Rect **SDL_ListModes(SDL_PixelFormat *format, Uint32 flags)
 {
     (void)format; (void)flags;
@@ -2132,6 +2135,16 @@ int SDL_SetColors(SDL_Surface *s, SDL_Color *colors, int first, int n)
     return SDL_SetPalette(s, SDL_LOGPAL | SDL_PHYSPAL, colors, first, n);
 }
 
+/* v0.9.6 prueba 5: donde se esta (para la linea "medida" del registro) */
+static int where_lvl = -1, where_ui;
+void n64_set_where(int lvl, int ui);
+void n64_set_where(int lvl, int ui) { where_lvl = lvl; where_ui = ui; }
+/* v0.9.6 prueba 8: en la ROM de medicion las paredes guardadas se encienden y apagan cada 30 s (comparar) */
+int n64_wall_ab(void);
+int n64_wall_ab(void) { return N64_RELEASE ? 0 : 1; }
+static int where_walls = -1;
+void n64_set_walls(int on);
+void n64_set_walls(int on) { where_walls = on; }
 static unsigned flip_count;
 static surface_t *volatile wd_surf; /* f2v79: ultima imagen mostrada (para el aviso de cuelgue) */
 static volatile int wd_off;         /* f2v79: sin aviso durante las cinematicas */
@@ -2233,6 +2246,19 @@ static int ovl_pitch;
 static rspq_block_t *ovl_block;
 static void *ob_px;
 static int ob_dw, ob_dh;
+/* v0.9.6: trozo de la capa de 640x480 que ocupa toda la pantalla. Normalmente la capa entera; con solo
+   paneles abiertos (inventario, personaje...) el motor pide la zona de los paneles y se ve mas grande.
+   Lo que cae fuera de la capa (filas por encima de 0 o por debajo de 480) queda transparente. */
+static int ovw_x = 0, ovw_y = 0, ovw_w = 640, ovw_h = 480;
+static int ob_wx, ob_wy, ob_ww, ob_wh;
+void n64_overlay_view(int x0, int y0, int w, int h);
+void n64_overlay_view(int x0, int y0, int w, int h)
+{
+    if (w < 64 || h < 48 || w > 1280 || h > 960) { /* tamanos raros: la capa entera */
+        x0 = 0; y0 = 0; w = 640; h = 480;
+    }
+    ovw_x = x0; ovw_y = y0; ovw_w = w; ovw_h = h;
+}
 void n64_overlay_attach(uint8_t *pixels, int pitch);
 void n64_overlay_attach(uint8_t *pixels, int pitch)
 {
@@ -2557,7 +2583,8 @@ int SDL_Flip(SDL_Surface *s)
             pal16_key[0] = 0;
             data_cache_hit_writeback(pal16_key, sizeof pal16_key);
             /* f2v52: las ordenes se preparan una vez en un bloque (antes 35 ms de CPU por fotograma) */
-            if (!ovl_block || ob_px != (void *)ovl_px || ob_dw != dw || ob_dh != dh) {
+            if (!ovl_block || ob_px != (void *)ovl_px || ob_dw != dw || ob_dh != dh
+                || ob_wx != ovw_x || ob_wy != ovw_y || ob_ww != ovw_w || ob_wh != ovw_h) {
                 if (ovl_block) {
                     rspq_wait();
                     rspq_block_free(ovl_block);
@@ -2572,11 +2599,19 @@ int SDL_Flip(SDL_Surface *s)
                 rdpq_tex_upload_tlut(pal16_key, 0, 256);
                 /* f2v59: en tiras de 3 filas (2 se dibujan, la tercera para el filtro): el bloque de
                    rdpq_tex_blit ocupaba 224 KiB y en el pueblo dejaba 109 KiB libres */
-                const float osy = (float)dh / 480.0f;
-                for (int t = 0; t < 480; t += 2) {
+                /* v0.9.6: solo el trozo ovw_* de la capa, estirado a toda la pantalla */
+                const float osx = (float)dw / (float)ovw_w, osy = (float)dh / (float)ovw_h;
+                const int sx0 = ovw_x < 0 ? 0 : ovw_x;
+                const int sx1 = ovw_x + ovw_w > 640 ? 640 : ovw_x + ovw_w;
+                int ty0 = ovw_y < 0 ? 0 : ovw_y;
+                const int ty1 = ovw_y + ovw_h > 480 ? 480 : ovw_y + ovw_h;
+                ty0 &= ~1;
+                for (int t = ty0; t < ty1 && sx1 > sx0; t += 2) {
                     const int t1 = t + 3 > 480 ? 480 : t + 3;
+                    const int t2 = t + 2 > 480 ? 480 : t + 2;
                     rdpq_tex_upload_sub(TILE0, &os, NULL, 0, t, 640, t1);
-                    rdpq_texture_rectangle_scaled(TILE0, 0.0f, (float)t * osy, (float)dw, (float)(t + 2) * osy, 0.0f, (float)t, 640.0f, (float)(t + 2));
+                    rdpq_texture_rectangle_scaled(TILE0, (float)(sx0 - ovw_x) * osx, (float)(t - ovw_y) * osy,
+                        (float)(sx1 - ovw_x) * osx, (float)(t2 - ovw_y) * osy, (float)sx0, (float)t, (float)sx1, (float)t2);
                 }
                 rdpq_mode_blender(0);
                 rdpq_mode_alphacompare(0);
@@ -2584,6 +2619,7 @@ int SDL_Flip(SDL_Surface *s)
                 ob_px = ovl_px;
                 ob_dw = dw;
                 ob_dh = dh;
+                ob_wx = ovw_x; ob_wy = ovw_y; ob_ww = ovw_w; ob_wh = ovw_h;
                 n64_log("capa de textos: bloque del RDP hecho (libre %d KiB)", heap_free_kib());
             }
             rspq_block_run(ovl_block);
@@ -2637,7 +2673,7 @@ int SDL_Flip(SDL_Surface *s)
     if (!N64_RELEASE && paso_follow > 0) { /* v0.8.6 prueba 5: saber si el juego sigue dibujando */
         paso_follow--;
         n64_log("PASO fotograma mostrado (quedan %d), libre %d KiB, hueco mas grande %d KiB", paso_follow, n64_heap_free_kib(), n64_largest_kib());
-        n64_log_flush();
+        /* v0.9.8 rc4: sin volcar a la SD en cada fotograma de la carga (ver n64_paso) */
     }
     flip_ticks = act_ticks;
     /* f2v87: lineas importantes (errores, sin memoria) a la SD enseguida, aqui que es seguro */
@@ -2716,6 +2752,9 @@ int SDL_Flip(SDL_Surface *s)
                 heap_free_kib(), (int)(mem_low / 1024), cel_hits, cel_misses, cel_moves,
                 stack_used_kib(), ENGINE_STACK / 1024, fast_reads, fast_kib, fast_fail, disk_fast_sect, disk_slow_sect, monc_hits, monc_misses, sfx_loaded, sfx_load_ms, sfx_played, music_read_us / nf / 1000, sfx_read_us / nf / 1000);
         }
+        if ((secs % 10) == 0)
+            n64_log("medida: vista %dx%d, nivel %d (0 = pueblo), %s, paredes guardadas %s", video_w, video_h, where_lvl,
+                where_ui ? "con menu o panel abierto" : "sin menus", where_walls > 0 ? "SI" : (where_walls == 0 ? "NO" : "?")); /* v0.9.6 prueba 5/8 */
         prof_acc[20] += fps_frames;
         if ((secs % 10) == 0 && prof_acc[13]) {
             /* f2v43: de que se compone la logica (media por tic, en decimas de ms) */
@@ -2962,6 +3001,19 @@ static SDLKey map_button(int bit)
 
 static uint16_t prev_bits;
 
+/* v0.9.6 prueba 4: menu Control. walk = andar con la cruceta (la palanca hace de cruceta); el motor lo
+   renueva en cada fotograma de juego sin menus: si deja de llamar (menus del principio, carga) vuelve
+   solo a lo normal. swap_zl = Z y L intercambiados. */
+static int ctl_walk_dpad, ctl_swap_zl;
+static uint64_t ctl_walk_ms;
+void n64_set_controls(int walk_dpad, int swap_zl);
+void n64_set_controls(int walk_dpad, int swap_zl)
+{
+    ctl_walk_dpad = walk_dpad;
+    ctl_swap_zl = swap_zl;
+    ctl_walk_ms = get_ticks_ms();
+}
+
 static int stick_x, stick_y;
 void n64_stick(int *x, int *y)
 {
@@ -2993,9 +3045,38 @@ static void poll_pad(void)
     if (b.c_down) bits |= 1 << 13;
     if (b.c_left) bits |= 1 << 14;
     if (b.c_right) bits |= 1 << 15;
+    /* v0.9.6 prueba 4: los atajos L+R+C usan los botones de verdad (phys); el juego recibe los cambiados */
+    const uint16_t phys = bits;
+    if (ctl_swap_zl) {
+        const uint16_t z = (uint16_t)((phys >> 2) & 1u), l = (uint16_t)((phys >> 10) & 1u);
+        bits = (uint16_t)((bits & ~((1u << 2) | (1u << 10))) | (l << 2) | (z << 10));
+    }
+    {
+        joypad_inputs_t in = joypad_get_inputs(JOYPAD_PORT_1);
+        static uint16_t stick_dirs;
+        if (ctl_walk_dpad && now - ctl_walk_ms < 250) {
+            /* la palanca da las flechas (con margen para que no tiemble) y la cruceta es la palanca */
+            uint16_t sd = 0;
+            const int ax = in.stick_x, ay = in.stick_y;
+            if (ax > ((stick_dirs & (1 << 7)) ? 30 : 45)) sd |= 1 << 7;
+            if (ax < -((stick_dirs & (1 << 6)) ? 30 : 45)) sd |= 1 << 6;
+            if (ay > ((stick_dirs & (1 << 4)) ? 30 : 45)) sd |= 1 << 4;
+            if (ay < -((stick_dirs & (1 << 5)) ? 30 : 45)) sd |= 1 << 5;
+            stick_dirs = sd;
+            const int dx = ((phys >> 7) & 1) - ((phys >> 6) & 1);
+            const int dy = ((phys >> 4) & 1) - ((phys >> 5) & 1);
+            bits = (uint16_t)((bits & ~0xF0u) | sd);
+            stick_x = dx * 80;
+            stick_y = dy * 80;
+        } else {
+            stick_dirs = 0;
+            stick_x = in.stick_x;
+            stick_y = in.stick_y;
+        }
+    }
     uint16_t changed = bits ^ prev_bits;
     static uint16_t swallowed; /* C arriba/abajo usados para el tamano del panel: no llegan al juego */
-    const int lr = (bits & ((1 << 10) | (1 << 11))) == ((1 << 10) | (1 << 11));
+    const int lr = (phys & ((1 << 10) | (1 << 11))) == ((1 << 10) | (1 << 11));
     for (int i = 0; i < 16; i++)
         if (changed & (1 << i)) {
             int down = (bits >> i) & 1;
@@ -3011,14 +3092,9 @@ static void poll_pad(void)
         }
     prev_bits = bits;
 
-    /* f2v30: la palanca analogica ya no son flechas: el motor la lee como stick (n64_stick) */
-    {
-        joypad_inputs_t in = joypad_get_inputs(JOYPAD_PORT_1);
-        stick_x = in.stick_x;
-        stick_y = in.stick_y;
-    }
+    /* f2v30: la palanca analogica ya no son flechas: el motor la lee como stick (n64_stick); v0.9.6: se lee arriba */
     /* L + R + C arriba / C abajo: panel mas grande / mas pequeno (f2v26) */
-    if ((bits & ((1 << 10) | (1 << 11))) == ((1 << 10) | (1 << 11))) {
+    if (lr) {
         if ((changed & (1 << 12)) && (bits & (1 << 12)))
             panel_size_change(-1);
         if ((changed & (1 << 13)) && (bits & (1 << 13)))
@@ -3283,8 +3359,11 @@ int n64_main(int argc, char **argv, int (*fn)(int, char **))
     n64_sfx_init();
     audio_ready = 1;
     rdp_ready = 1;
-#if !N64_RELEASE
-    /* v0.9.0: cazar la memoria pisada. MEDIDO: el limite del canal 2 del mezclador (dentro de libdragon) aparecio
+#if !N64_RELEASE && defined(N64_WATCH_ENABLE)
+    /* v0.9.6 prueba 5c: APAGADA. La direccion fija ya no es la del mezclador: en la prueba 5 cayo dentro del bufer
+       del registro y la consola se paraba al arrancar (MEDIDO, n64_log de la prueba 5). Para usarla: -DN64_WATCH_ENABLE
+       y revisar N64_WATCH_ADDR con nm sobre el .elf.
+       v0.9.0: cazar la memoria pisada. MEDIDO: el limite del canal 2 del mezclador (dentro de libdragon) aparecio
        pisado. Se pone un "punto de vigilancia" de la CPU (registro WatchLo) sobre esos 8 bytes: si alguien los
        escribe salta una excepcion y el registro anota quien (pc y ra). La direccion sale del .elf (nm: Mixer +
        3184 + 2*12) y hay que revisarla si cambia el tamano del codigo. */
@@ -3294,7 +3373,7 @@ int n64_main(int argc, char **argv, int (*fn)(int, char **))
         n64_log("vigilancia de memoria en %08lx (limites del sonido, canal 2)", (unsigned long)N64_WATCH_ADDR);
     }
 #endif
-    n64_log("Belial 64 (DevilutionX) - v0.9.5 - Vanar");
+    n64_log("Belial 64 (DevilutionX) - v0.9.8 - Vanar");
     n64_log("RAM: %d KiB, Expansion Pak: %s", get_memory_size() / 1024, is_memory_expanded() ? "SI" : "NO");
     log_screen("Belial 64 - arrancando...");
     if (!is_memory_expanded()) {
@@ -3549,6 +3628,9 @@ uint32_t n64_mon_copy(const char *path, uint32_t *size_out)
     if (!ok)
         return 0;
     snprintf(mon_name[mon_count], sizeof mon_name[0], "%s", path);
+#if !N64_RELEASE
+    n64_log("monstruos: %s en %08x (%ld bytes)", path, (unsigned)addr, sz); /* v0.9.6 prueba 12 (medicion) */
+#endif
     mon_addr[mon_count] = addr;
     mon_size[mon_count] = (uint32_t)sz;
     mon_count++;
@@ -4145,6 +4227,22 @@ int n64_sfx_play(const char *path, float left, float right)
     mixer_ch_set_vol(best, left, right);
     sfx_played++;
     return 1;
+}
+
+/* v0.9.6: duracion del sonido en ms (la usa el texto de los dialogos para ir al ritmo de la voz).
+   0 si no se puede cargar: el motor calcula entonces 3 s por linea, como antes. */
+int n64_sfx_length_ms(const char *path);
+int n64_sfx_length_ms(const char *path)
+{
+    if (!audio_ready || !path)
+        return 0;
+    n64_audio_pump();
+    const int fi = sfx_load(path);
+    if (fi < 0 || !sfx_files[fi].rate)
+        return 0;
+    const uint64_t ms = (uint64_t)sfx_files[fi].len * 1000u / sfx_files[fi].rate;
+    n64_log("sonido: %s dura %u ms", path, (unsigned)ms);
+    return ms > 600000u ? 600000 : (int)ms;
 }
 
 int n64_sfx_is_playing(const char *path);

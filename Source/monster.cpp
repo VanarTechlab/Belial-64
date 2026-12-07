@@ -113,6 +113,11 @@
 #include "debug.h"
 #endif
 
+#ifdef __N64__
+extern "C" void n64_log(const char *fmt, ...);
+extern "C" void n64_log_flush(void);
+#endif
+
 namespace devilution {
 
 CMonster LevelMonsterTypes[MaxLvlMTypes];
@@ -668,6 +673,18 @@ void DeleteMonster(size_t activeIndex)
 
 void NewMonsterAnim(Monster &monster, MonsterGraphic graphic, Direction md, AnimationDistributionFlags flags = AnimationDistributionFlags::None, int8_t numSkippedFrames = 0, int8_t distributeFramesBeforeFrame = 0)
 {
+#ifdef __N64__
+	// v0.9.6 prueba 13 (medicion): quien pone la animacion especial (el esqueleto rojo "se levantaba" al golpearlo)
+	if (graphic == MonsterGraphic::Special) {
+		static int n64SpLogs = 0;
+		if (n64SpLogs < 40) {
+			n64SpLogs++;
+			n64_log("especial: %s (tipo %d) modo antes %d, vida %d/%d", std::string(monster.data().name).c_str(),
+			    static_cast<int>(monster.type().type), static_cast<int>(monster.mode), monster.hitPoints.raw() >> 6, monster.maxHitPoints.raw() >> 6);
+			n64_log_flush(); // v0.9.6 prueba 13b: a la SD al momento (una congelacion despues ya no lo borra)
+		}
+	}
+#endif
 	const auto &animData = monster.type().getAnimData(graphic);
 	monster.animInfo.setNewAnimation(animData.spritesForDirection(md), animData.frames, animData.rate, flags, numSkippedFrames, distributeFramesBeforeFrame);
 	monster.flags &= ~(MFLAG_LOCK_ANIMATION | MFLAG_ALLOW_SPECIAL);
@@ -680,6 +697,30 @@ void StartMonsterGotHit(Monster &monster)
 		auto animationFlags = gGameLogicStep < GameLogicStep::ProcessMonsters ? AnimationDistributionFlags::ProcessAnimationPending : AnimationDistributionFlags::None;
 		NewMonsterAnim(monster, MonsterGraphic::GotHit, monster.direction, animationFlags);
 		monster.mode = MonsterMode::HitRecovery;
+#ifdef __N64__
+		// v0.9.6 prueba 12 (medicion): con el esqueleto rojo el golpe parecia la animacion de levantarse.
+		// Se anota (las 40 primeras veces) de que direccion del cartucho sale la animacion de golpe y la especial.
+		static int n64HitLogs = 0;
+		if (n64HitLogs < 40) {
+			n64HitLogs++;
+			auto cartOf = [&](MonsterGraphic g) -> unsigned {
+				const AnimStruct &a = monster.type().getAnimData(g);
+				if (!a.sprites)
+					return 0;
+				const uint8_t *d = a.spritesForDirection(monster.direction)->data();
+				if (static_cast<uintptr_t>(reinterpret_cast<uintptr_t>(d) - n64_clxhdr_lo) >= n64_clxhdr_len)
+					return 1; // en la RAM
+				return reinterpret_cast<const uint32_t *>(d)[-2];
+			};
+			const uint8_t *cur = monster.animInfo.sprites ? (*monster.animInfo.sprites).data() : nullptr;
+			const unsigned curCart = (cur != nullptr && static_cast<uintptr_t>(reinterpret_cast<uintptr_t>(cur) - n64_clxhdr_lo) < n64_clxhdr_len)
+			    ? reinterpret_cast<const uint32_t *>(cur)[-2]
+			    : 1U;
+			n64_log("golpe: %s (tipo %d) dir %d, cuadros %d: lista usada %08x, golpe %08x, especial %08x, quieto %08x",
+			    std::string(monster.data().name).c_str(), static_cast<int>(monster.type().type), static_cast<int>(monster.direction),
+			    monster.animInfo.numberOfFrames, curCart, cartOf(MonsterGraphic::GotHit), cartOf(MonsterGraphic::Special), cartOf(MonsterGraphic::Stand));
+		}
+#endif
 	}
 	monster.position.tile = monster.position.old;
 	monster.position.future = monster.position.old;
@@ -4359,9 +4400,25 @@ void M_GetKnockback(Monster &monster, WorldTilePosition attackerStartPos)
 	ChangeLightXY(monster.lightId, monster.position.tile);
 }
 
+#ifdef __N64__
+// v0.9.6 prueba 13 (medicion): cada golpe que recibe un monstruo (las 60 primeras veces)
+void N64LogHit(const Monster &monster, int dam, bool hard)
+{
+	static int n64HitAll = 0;
+	if (n64HitAll >= 60)
+		return;
+	n64HitAll++;
+	n64_log("pega: %s (tipo %d) dano %d, fuerte %d, modo %d, vida %d/%d", std::string(monster.data().name).c_str(), static_cast<int>(monster.type().type),
+	    dam >> 6, hard ? 1 : 0, static_cast<int>(monster.mode), monster.hitPoints.raw() >> 6, monster.maxHitPoints.raw() >> 6);
+}
+#endif
+
 void M_StartHit(Monster &monster, int dam)
 {
 	PlayEffect(monster, MonsterSound::Hit);
+#ifdef __N64__
+	N64LogHit(monster, dam, IsHardHit(monster, dam));
+#endif
 
 	if (IsHardHit(monster, dam)) {
 		if (monster.type().type == MT_BLINK) {
@@ -4379,6 +4436,9 @@ void M_StartHit(Monster &monster, int dam)
 
 void M_StartHit(Monster &monster, const Player &player, int dam)
 {
+#ifdef __N64__
+	N64LogHit(monster, dam, IsHardHit(monster, dam));
+#endif
 	monster.tag(player);
 	if (IsHardHit(monster, dam)) {
 		monster.enemy = player.getId();
@@ -4437,15 +4497,26 @@ void StartMonsterDeath(Monster &monster, const Player &player, bool sendmsg)
 	const Direction md = GetDirection(monster.position.tile, player.position.tile);
 	MonsterDeath(monster, md, sendmsg);
 #ifdef __N64__
-	// v0.9.0: grito de combate del heroe de vez en cuando al matar (frases grabadas que el juego no usaba).
-	// Azar propio (reloj), no el de la partida; como mucho uno cada 15 s; sin unicos (tienen sus frases).
-	if (&player == MyPlayer && !gbIsMultiplayer && !monster.isUnique() && monster.type().type != MT_GOLEM) {
-		static uint32_t n64LastCry = 0;
-		const uint32_t now = SDL_GetTicks();
-		if (now - n64LastCry > 15000 && (now / 7) % 8 == 0) {
-			n64LastCry = now;
-			static const HeroSpeech cries[] = { HeroSpeech::Die, HeroSpeech::VengeanceIsMine, HeroSpeech::BackToTheGrave, HeroSpeech::OhTooEasy };
-			player.SaySpecific(cries[(now / 61) % 4]);
+	// v0.9.0: grito de combate del heroe al matar (frases grabadas que el juego no usaba).
+	// v0.9.6 prueba 5: una frase cada 25 muertes (cuenta de esta sesion, desde que se enciende la consola);
+	// sin "Vengeance is mine"; "Back to the grave" solo con esqueletos y zombis (Leoric no esta en esos tipos:
+	// tiene su propia frase); con el resto, "Die" y "Oh, too easy" por turnos. Si la muerte 25 es un unico que no
+	// es esqueleto ni zombi (puede tener su frase propia), la frase queda para la siguiente muerte normal.
+	if (&player == MyPlayer && !gbIsMultiplayer && monster.type().type != MT_GOLEM) {
+		static unsigned n64Kills = 0;
+		static bool n64CryPending = false;
+		static unsigned n64CryTurn = 0;
+		if (++n64Kills % 25 == 0)
+			n64CryPending = true;
+		const _monster_id t = monster.type().type;
+		const bool n64Undead = (t >= MT_NZOMBIE && t <= MT_YZOMBIE) || (t >= MT_WSKELAX && t <= MT_XSKELAX)
+		    || (t >= MT_WSKELBW && t <= MT_XSKELSD);
+		if (n64CryPending && (n64Undead || !monster.isUnique())) {
+			n64CryPending = false;
+			if (n64Undead)
+				player.SaySpecific(HeroSpeech::BackToTheGrave);
+			else
+				player.SaySpecific((n64CryTurn++ % 2) == 0 ? HeroSpeech::Die : HeroSpeech::OhTooEasy);
 		}
 	}
 #endif
@@ -5138,6 +5209,59 @@ bool IsTileAvailable(const Monster &monster, Point position)
 
 	return IsTileSafe(monster, position);
 }
+
+#ifdef __N64__
+// v0.9.6 prueba 13 (medicion): al dibujar, comprueba que la lista de dibujos del monstruo es la de lo que esta
+// haciendo; si no, anota cual es de verdad (las 40 primeras veces).
+void N64CheckMonsterAnim(const Monster &monster)
+{
+	static int n64Bad = 0;
+	if (n64Bad >= 40 || !monster.animInfo.sprites)
+		return;
+	MonsterGraphic want;
+	switch (monster.mode) {
+	case MonsterMode::Stand:
+	case MonsterMode::Delay:
+	case MonsterMode::Talk: want = MonsterGraphic::Stand; break;
+	case MonsterMode::MoveNorthwards:
+	case MonsterMode::MoveSouthwards:
+	case MonsterMode::MoveSideways: want = MonsterGraphic::Walk; break;
+	case MonsterMode::MeleeAttack:
+	case MonsterMode::RangedAttack: want = MonsterGraphic::Attack; break;
+	case MonsterMode::HitRecovery: want = MonsterGraphic::GotHit; break;
+	case MonsterMode::Death: want = MonsterGraphic::Death; break;
+	case MonsterMode::SpecialMeleeAttack:
+	case MonsterMode::FadeIn:
+	case MonsterMode::FadeOut:
+	case MonsterMode::SpecialStand:
+	case MonsterMode::SpecialRangedAttack:
+	case MonsterMode::Heal: want = MonsterGraphic::Special; break;
+	default: return;
+	}
+	const uint8_t *cur = (*monster.animInfo.sprites).data();
+	int foundG = -1;
+	int foundD = -1;
+	for (int g = 0; g < 6 && foundG < 0; g++) {
+		const AnimStruct &a = monster.type().getAnimData(static_cast<MonsterGraphic>(g));
+		if (!a.sprites)
+			continue;
+		for (int d = 0; d < 8; d++) {
+			if (a.spritesForDirection(static_cast<Direction>(d))->data() == cur) {
+				foundG = g;
+				foundD = d;
+				break;
+			}
+		}
+	}
+	if (foundG == static_cast<int>(want))
+		return;
+	n64Bad++;
+	n64_log("dibujo raro: %s (tipo %d) modo %d quiere animacion %d, usa animacion %d dir %d (cuadro %d de %d)", std::string(monster.data().name).c_str(),
+	    static_cast<int>(monster.type().type), static_cast<int>(monster.mode), static_cast<int>(want), foundG, foundD,
+	    monster.animInfo.currentFrame, monster.animInfo.numberOfFrames);
+	n64_log_flush(); // v0.9.6 prueba 13b
+}
+#endif
 
 bool IsSkel(_monster_id mt)
 {

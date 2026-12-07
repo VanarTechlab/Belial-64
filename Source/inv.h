@@ -84,7 +84,13 @@ enum item_color : uint8_t {
 };
 
 extern DVL_API_FOR_TEST bool invflag;
+#ifdef __N64__
+extern Rectangle InvRect[NUM_XY_SLOTS]; // v0.9.6: las casillas del cinturon se mueven (N64SetBeltLeft)
+void N64SetBeltLeft(bool on);
+bool N64BeltLeft();
+#else
 extern const Rectangle InvRect[NUM_XY_SLOTS];
+#endif
 
 void InvDrawSlotBack(const Surface &out, Point targetPosition, Size size, item_quality itemQuality);
 /**

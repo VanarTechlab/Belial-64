@@ -59,6 +59,20 @@
 #include "utils/str_cat.hpp"
 
 namespace devilution {
+#ifdef __N64__
+bool N64PanelsOnly(); // scrollrt.cpp, v0.9.6
+// v0.9.6 prueba 4: el cursor esta sobre una casilla del cinturon de la izquierda (inv.cpp, N64SetBeltLeft)
+bool N64MouseOnLeftBelt()
+{
+	if (!N64BeltLeft())
+		return false;
+	const Point p = static_cast<Point>(MousePosition - GetMainPanel().position);
+	for (int r = SLOTXY_BELT_FIRST; r <= SLOTXY_BELT_LAST; r++)
+		if (InvRect[r].contains(p))
+			return true;
+	return false;
+}
+#endif
 
 #ifdef __N64__
 extern "C" unsigned n64_us(void);
@@ -342,7 +356,10 @@ void FindMeleeTarget()
 	};
 	{
 		const Point from = myPlayer.position.future;
-		if ((n64Calls++ % 3) != 0 && from == n64LastFrom) {
+		// v0.9.6 prueba 8: tambien al andar (antes solo con el jugador quieto: al cambiar de casilla se buscaba en
+		// cada tic). MEDIDO (prueba 6, catedral andando): "objetivo" 2,6-4,5 ms por tic.
+		(void)n64LastFrom;
+		if ((n64Calls++ % 3) != 0) {
 			if (n64LastMi >= 0) {
 				const Monster &m = Monsters[n64LastMi];
 				if (CanTargetMonster(m) && std::abs(m.position.tile.x - from.x) <= 26 && std::abs(m.position.tile.y - from.y) <= 26)
@@ -365,6 +382,11 @@ void FindMeleeTarget()
 		bool anyNear = false;
 		for (size_t i = 0; i < ActiveMonsterCount && !anyNear; i++) {
 			const Monster &m = Monsters[ActiveMonsters[i]];
+			// v0.9.6 prueba 9: la busqueda solo puede elegir monstruos que CanTargetMonster acepta (vivos, no ocultos y en
+			// casilla visible). MEDIDO (prueba 8, catedral): "objetivo" seguia en 3-5,6 ms por tic con monstruos cerca pero
+			// tras paredes (no visibles). Si no hay ninguno elegible cerca, el resultado es "ninguno": no se busca.
+			if (!CanTargetMonster(m))
+				continue;
 			for (const Point q : { Point(m.position.tile), Point(m.position.future), Point(m.position.old) }) {
 				if (std::abs(q.x - p.x) <= 27 && std::abs(q.y - p.y) <= 27) {
 					anyNear = true;
@@ -1399,6 +1421,41 @@ void InventoryMove(AxisDirection dir)
 	const bool isHoldingItem = !heldItem.isEmpty();
 	Size itemSize = isHoldingItem ? GetInventorySize(heldItem) : Size { 1 };
 
+#ifdef __N64__
+	// v0.9.6 prueba 3: cinturon de 2x4 a la izquierda del inventario (inv.cpp, N64SetBeltLeft).
+	// Casillas: 1 2 / 3 4 / 5 6 / 7 8. Desde la primera columna del inventario, izquierda = cinturon.
+	if (N64BeltLeft()) {
+		const bool inBelt = Slot >= SLOTXY_BELT_FIRST && Slot <= SLOTXY_BELT_LAST;
+		const bool canBelt = !isHoldingItem || (CanBePlacedOnBelt(*MyPlayer, heldItem) && itemSize == Size { 1 });
+		int n64Next = -2; // -2 = movimiento normal del inventario
+		if (inBelt) {
+			const int b = Slot - SLOTXY_BELT_FIRST;
+			const int col = b % 2;
+			const int row = b / 2;
+			n64Next = Slot;
+			if (dir.x == AxisDirectionX_LEFT) {
+				if (col == 1)
+					n64Next = Slot - 1;
+			} else if (dir.x == AxisDirectionX_RIGHT) {
+				n64Next = col == 0 ? Slot + 1 : SLOTXY_INV_ROW1_FIRST + row * INV_ROW_SLOT_SIZE;
+			} else if (dir.y == AxisDirectionY_UP) {
+				if (row > 0)
+					n64Next = Slot - 2;
+			} else if (dir.y == AxisDirectionY_DOWN) {
+				if (row < 3)
+					n64Next = Slot + 2;
+			}
+		} else if (dir.x == AxisDirectionX_LEFT && canBelt
+		    && IsAnyOf(Slot, SLOTXY_INV_ROW1_FIRST, SLOTXY_INV_ROW2_FIRST, SLOTXY_INV_ROW3_FIRST, SLOTXY_INV_ROW4_FIRST)) {
+			const int row = (Slot - SLOTXY_INV_ROW1_FIRST) / INV_ROW_SLOT_SIZE;
+			n64Next = SLOTXY_BELT_FIRST + row * 2 + 1;
+		}
+		if (n64Next != -2) {
+			Slot = n64Next;
+			goto n64BeltDone;
+		}
+	}
+#endif
 	// when item is on cursor (pcurs > 1), this is the real cursor XY
 	if (dir.x == AxisDirectionX_LEFT) {
 		if (isHoldingItem) {
@@ -1575,6 +1632,13 @@ void InventoryMove(AxisDirection dir)
 		}
 	}
 
+#ifdef __N64__
+	// v0.9.6: con solo paneles el cinturon no esta debajo del inventario (oculto, o a la izquierda en 2x4):
+	// el cursor no baja a el con el movimiento normal
+	if (N64PanelsOnly() && Slot >= SLOTXY_BELT_FIRST && Slot <= SLOTXY_BELT_LAST && !(initialSlot >= SLOTXY_BELT_FIRST && initialSlot <= SLOTXY_BELT_LAST))
+		Slot = initialSlot;
+n64BeltDone:
+#endif
 	// no movement was made
 	if (Slot == initialSlot)
 		return;
@@ -2498,7 +2562,11 @@ void PerformPrimaryAction()
 				return;
 			TryIconCurs();
 			NewCursor(CURSOR_HAND);
-		} else if (GetRightPanel().contains(MousePosition) || GetMainPanel().contains(MousePosition)) {
+		} else if (GetRightPanel().contains(MousePosition) || GetMainPanel().contains(MousePosition)
+#ifdef __N64__
+		    || N64MouseOnLeftBelt() // v0.9.6 prueba 4: el cinturon de 2x4 esta fuera de los dos paneles
+#endif
+		) {
 			LiftInventoryItem();
 		} else if (IsStashOpen && GetLeftPanel().contains(MousePosition)) {
 			LiftStashItem();

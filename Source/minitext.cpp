@@ -66,7 +66,7 @@ uint32_t CalculateTextSpeed(SfxID nSFX)
 {
 	const auto numLines = static_cast<uint32_t>(TextLines.size());
 
-#ifndef NOSOUND
+#if !defined(NOSOUND) || defined(__N64__) // v0.9.6: la N64 tambien sabe lo que dura la voz
 	uint32_t sfxFrames = GetSFXLength(nSFX);
 	if (sfxFrames == 0)
 		sfxFrames = numLines * 3000;

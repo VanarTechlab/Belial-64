@@ -317,6 +317,7 @@ void N64VirtualKeyboard(std::string_view hint, char *buf, int maxlen)
 
 #ifdef __N64__
 extern "C" int n64_cine_seen(const char *name);
+extern "C" void n64_stick(int *x, int *y);
 // f2v70: menu Cinematicas: lista las ya vistas (saves/n64_cine.txt) y las vuelve a poner.
 // Cruceta arriba/abajo, A reproduce, B o START vuelven.
 void N64CinematicsMenu()
@@ -351,10 +352,30 @@ void N64CinematicsMenu()
 		}
 		for (int i = 0; i < count; i++) {
 			DrawString(out, _(seen[i]->label), Rectangle { { 0, 120 + i * 44 }, { out.w(), 40 } },
-			    { .flags = UiFlags::FontSize30 | (i == sel ? UiFlags::ColorWhite : UiFlags::ColorUiGold) | UiFlags::AlignCenter });
+			    { .flags = UiFlags::FontSize30 | (i == sel ? UiFlags::ColorUiGold : UiFlags::ColorUiSilverDark) | UiFlags::AlignCenter });
 		}
-		DrawString(out, _("Back"), Rectangle { { 0, 430 }, { out.w(), 30 } }, { .flags = UiFlags::FontSize24 | (sel == count ? UiFlags::ColorWhite : UiFlags::ColorUiSilver) | UiFlags::AlignCenter });
+		// v0.9.6 prueba 12: ColorWhite es un color del juego y con la paleta de los menus salia de varios colores.
+		// Ahora la elegida va en dorado y las demas en plata oscura.
+		DrawString(out, _("Back"), Rectangle { { 0, 430 }, { out.w(), 30 } }, { .flags = UiFlags::FontSize24 | (sel == count ? UiFlags::ColorUiGold : UiFlags::ColorUiSilverDark) | UiFlags::AlignCenter });
 		RenderPresent();
+		// v0.9.6 prueba 12: la palanca tambien mueve la seleccion (antes solo la cruceta). Al empujarla se mueve
+		// una vez; si se mantiene, repite cada 200 ms tras 400 ms.
+		{
+			static int stickDir = 0;
+			static uint32_t stickNext = 0;
+			int sx = 0;
+			int sy = 0;
+			n64_stick(&sx, &sy);
+			const int dir = sy > 40 ? -1 : (sy < -40 ? 1 : 0);
+			const uint32_t now = SDL_GetTicks();
+			if (dir == 0) {
+				stickDir = 0;
+			} else if (dir != stickDir || now >= stickNext) {
+				stickNext = now + (dir != stickDir ? 400 : 200);
+				stickDir = dir;
+				sel = dir < 0 ? (sel + count) % (count + 1) : (sel + 1) % (count + 1);
+			}
+		}
 		SDL_Event event;
 		while (SDL_PollEvent(&event)) {
 			if (event.type != SDL_EVENT_KEY_DOWN)

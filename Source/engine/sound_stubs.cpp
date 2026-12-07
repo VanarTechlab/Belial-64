@@ -53,6 +53,14 @@ void TSnd::N64Sample::Preload() const
 	if (Resolve() != nullptr)
 		n64_sfx_preload(path.c_str());
 }
+// v0.9.6: duracion real del WAV (antes 0: el texto de los dialogos iba a 3 s por linea y se quedaba atras)
+extern "C" int n64_sfx_length_ms(const char *path);
+int TSnd::N64Sample::GetLength() const
+{
+	if (Resolve() == nullptr)
+		return 0;
+	return n64_sfx_length_ms(path.c_str());
+}
 bool TSnd::N64Sample::IsPlaying() const
 {
 	return state > 0 && n64_sfx_is_playing(path.c_str()) != 0;

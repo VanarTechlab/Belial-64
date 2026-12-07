@@ -3,7 +3,7 @@
 Port gratuito de **Diablo** para **Nintendo 64**, por **Vanar** ([VanarTechlab](https://www.youtube.com/@VanarTechlab)).
 Basado en [DevilutionX](https://github.com/diasurgical/devilutionX) y hecho con [libdragon](https://github.com/DragonMinded/libdragon).
 
-**Versión actual: 0.9.5** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
+**Versión actual: 0.9.8** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
 
 > **Esta es una versión modificada de DevilutionX.** Ver [MODIFICACIONES.md](MODIFICACIONES.md).
 > Proyecto no oficial hecho por un fan, sin relación con Blizzard Entertainment ni con Nintendo.
@@ -25,7 +25,7 @@ la carpeta `devilutionx` (va en la raíz de la SD) y la ROM `belial64.z64`.
 
 ## Qué tiene
 
-- Diablo completo con mando de N64, a 400x300 reducido a la pantalla.
+- Diablo completo con mando de N64, a 416x312 (o panorámica 488x274) reducido a la pantalla.
 - HUD a la derecha y minimapa siempre visible; texto de la caja de información y barra de experiencia propias.
 - Teclado en pantalla para el nombre del personaje; borrar personajes.
 - Música y sonidos desde la SD, copiados a la memoria del cartucho para que carguen rápido.
@@ -37,6 +37,21 @@ la carpeta `devilutionx` (va en la raíz de la SD) y la ROM `belial64.z64`.
 - Wirt en el centro del pueblo y Farnham en un sitio nuevo.
 - Dos misiones nuevas traídas de **Hellspawn** (el port de Vanar para Nintendo DSi): la guarida del Carnicero y las Luces del Bosque.
 - Vibración con **Rumble Pak**.
+
+## Novedades de la 0.9.8
+
+- **Cinturón a la izquierda (2x4)** al abrir el inventario, como en Hellspawn: con **A** mueves las pociones entre la
+  mochila y el cinturón.
+- **Menú Control** (en Ajustes): mover al personaje con la cruceta en vez de la palanca, y cambiar Z por L.
+- **Resolución 416x312 por defecto** y **panorámica 488x274** para teles 16:9.
+- **Frases del héroe al matar** (una cada 25 muertes). Letra más grande en los ajustes y en las estadísticas del héroe.
+- **Interfaz más limpia**: sin el HUD de abajo en diálogos, tiendas y paneles; ventanas más grandes y centradas; fondo
+  negro en el libro de hechizos y en la descripción de los objetos; el panel de los objetos únicos se ve completo.
+- **Más fluido (unos 2–3 fps más)**: la búsqueda del enemigo al que apuntas ignora a los monstruos que no se pueden
+  elegir, el suelo no se redibuja si estás quieto (15 → 7 ms en la catedral) y la luz de las paredes se aplica de 8 en 8
+  píxeles.
+- Problema conocido: tras volver al menú y cargar partida muchas veces seguidas, la escena del Carnicero puede quedarse
+  sin memoria (pantalla azul). Apaga y enciende la consola antes de entrar en su guarida.
 
 ## Novedades de la 0.9.5
 
@@ -71,10 +86,10 @@ la carpeta `devilutionx` (va en la raíz de la SD) y la ROM `belial64.z64`.
 
 | Botón | Acción |
 |---|---|
-| Palanca | Mover al personaje |
+| Palanca | Mover al personaje (o la cruceta, en Ajustes > Control) |
 | A | Aceptar / atacar (ataca aunque no haya enemigo) |
 | B | Lanzar el hechizo elegido (con un panel abierto: cerrarlo) |
-| Z / R | Poción de vida / poción de maná |
+| Z / R | Poción de vida / poción de maná (Z y L se pueden intercambiar en Ajustes > Control) |
 | L | Lista rápida de hechizos |
 | Cruceta | Arriba mapa, abajo hechizos, izquierda personaje, derecha inventario (en un panel: moverse por él) |
 | C arriba / C izquierda | Misiones / acción secundaria (cofres, puertas, recoger) |
@@ -134,6 +149,6 @@ Las donaciones son voluntarias y no desbloquean nada: <https://vanar-techlab-sho
 ---
 
 *English:* Free, non-commercial port of Diablo (DevilutionX) to Nintendo 64 (Expansion Pak + EverDrive 64 required).
-Bring your own `DIABDAT.MPQ`. v0.9.5 adds the Butcher's lair and Forest Lights quests, quest markers,
-gold storage, Rumble Pak support and stability fixes. This is a modified version of DevilutionX; see `MODIFICACIONES.md`.
+Bring your own `DIABDAT.MPQ`. v0.9.8 adds a 2x4 belt in the inventory, a Control menu (D-pad movement,
+swap Z and L), 416x312 and 488x274 widescreen resolutions, a cleaner interface and 2-3 more fps. This is a modified version of DevilutionX; see `MODIFICACIONES.md`.
 Unofficial fan project, not affiliated with or endorsed by Blizzard Entertainment or Nintendo.

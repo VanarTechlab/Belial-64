@@ -29,7 +29,20 @@
 #include "utils/str_cat.hpp"
 #endif
 
+#ifdef __N64__
+extern "C" unsigned n64_us(void);
+#endif
+
 namespace devilution {
+
+#ifdef __N64__
+// v0.9.6 prueba 10 (medicion): en que tipo de trozo se va el tiempo de las paredes.
+// indice = luz (0 negra, 1 plena, 2 tabla) * 8 + forma (0 cuadrado, 1 cuadrado transp., 2 triangulo, 3 trapecio) * 2 + mascara (0 maciza, 1 otra)
+bool N64TileStatOn = false;
+unsigned N64TileStatCount[24];
+unsigned N64TileStatUs[24];
+unsigned N64TileStatPixels[24];
+#endif
 
 namespace {
 
@@ -1055,6 +1068,25 @@ DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &light
 #ifdef DUN_RENDER_STATS
 	++DunRenderStats[DunRenderType { tile, maskType }];
 #endif
+#ifdef __N64__
+	int n64StatIdx = -1;
+	unsigned n64StatT0 = 0;
+	if (N64TileStatOn) {
+		const int lt = lightmap.isFullyDarkLightTable(tbl) ? 0 : (lightmap.isFullyLitLightTable(tbl) ? 1 : 2);
+		int sh = 3;
+		switch (tile) {
+		case TileType::Square: sh = 0; break;
+		case TileType::TransparentSquare: sh = 1; break;
+		case TileType::LeftTriangle:
+		case TileType::RightTriangle: sh = 2; break;
+		default: sh = 3; break;
+		}
+		n64StatIdx = lt * 8 + sh * 2 + (maskType == MaskType::Solid ? 0 : 1);
+		N64TileStatCount[n64StatIdx]++;
+		N64TileStatPixels[n64StatIdx] += static_cast<unsigned>(clip.width * clip.height);
+		n64StatT0 = n64_us();
+	}
+#endif
 
 	switch (maskType) {
 	case MaskType::Solid:
@@ -1070,6 +1102,10 @@ DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &light
 		RenderRightTrapezoidOrTransparentSquareDispatch<MaskType::Right>(tile, dst, dstPitch, src, tbl, lightmap, clip);
 		break;
 	}
+#ifdef __N64__
+	if (n64StatIdx >= 0)
+		N64TileStatUs[n64StatIdx] += n64_us() - n64StatT0;
+#endif
 
 #ifdef DEBUG_STR
 	const auto [debugStr, flags] = GetTileDebugStr(tile);

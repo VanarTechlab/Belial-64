@@ -31,6 +31,7 @@ enum GameFontTables : uint8_t {
 	GameFont42,
 	GameFont46,
 	FontSizeDialog,
+	GameFont16, // v0.9.6 prueba 13: fonts\16-xx.clx (la de 12 ampliada a 4/3); si no esta, se usa la de 12
 };
 
 enum text_color : uint8_t {
@@ -62,6 +63,8 @@ enum text_color : uint8_t {
 
 constexpr GameFontTables GetFontSizeFromUiFlags(UiFlags flags)
 {
+	if (HasAllOf(flags, UiFlags::FontSize16))
+		return GameFont16;
 	if (HasAnyOf(flags, UiFlags::FontSize24))
 		return GameFont24;
 	if (HasAnyOf(flags, UiFlags::FontSize30))

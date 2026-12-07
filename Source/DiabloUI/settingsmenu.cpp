@@ -69,6 +69,14 @@ enum class ShownMenuType : uint8_t {
 ShownMenuType shownMenu;
 
 char optionDescription[512];
+#ifdef __N64__
+// v0.9.6 prueba 13: la explicacion de cada ajuste en letra de 16 (antes 12, se leia mal en la tele)
+constexpr GameFontTables N64DescFont = GameFont16;
+constexpr UiFlags N64DescFlag = UiFlags::FontSize16;
+#else
+constexpr GameFontTables N64DescFont = GameFont12;
+constexpr UiFlags N64DescFlag = UiFlags::FontSize12;
+#endif
 
 Rectangle rectList;
 Rectangle rectDescription;
@@ -89,7 +97,9 @@ bool IsValidEntry(OptionEntryBase *pOptionEntry)
 {
 #ifdef __N64__
 	// N64 (f2v29): de momento solo la resolucion; f2v70: y el idioma (espanol / ingles)
-	return pOptionEntry == &GetOptions().Graphics.resolution || pOptionEntry == &GetOptions().Language.code;
+	// v0.9.6: y el menu Control (cruceta / palanca, Z / L)
+	return pOptionEntry == &GetOptions().Graphics.resolution || pOptionEntry == &GetOptions().Language.code
+	    || pOptionEntry == &GetOptions().Controller.n64DpadMove || pOptionEntry == &GetOptions().Controller.n64SwapZL;
 #endif
 	auto flags = pOptionEntry->GetFlags();
 	if (HasAnyOf(flags, OptionEntryFlags::NeedDiabloMpq) && !HaveIntro())
@@ -177,13 +187,13 @@ void UpdatePadEntryTimerText()
 
 void UpdateDescription(const OptionEntryBase &option)
 {
-	auto paragraphs = WordWrapString(option.GetDescription(), rectDescription.size.width, GameFont12, 1);
+	auto paragraphs = WordWrapString(option.GetDescription(), rectDescription.size.width, N64DescFont, 1);
 	CopyUtf8(optionDescription, paragraphs, sizeof(optionDescription));
 }
 
 void UpdateDescription(const OptionCategoryBase &category)
 {
-	auto paragraphs = WordWrapString(category.GetDescription(), rectDescription.size.width, GameFont12, 1);
+	auto paragraphs = WordWrapString(category.GetDescription(), rectDescription.size.width, N64DescFont, 1);
 	CopyUtf8(optionDescription, paragraphs, sizeof(optionDescription));
 }
 
@@ -385,7 +395,11 @@ void UiSettingsMenu()
 		UiAddBackground(&vecDialog);
 		UiAddLogo(&vecDialog, uiRectangle.position.y);
 
+#ifdef __N64__
+		const int descriptionLineHeight = 20;
+#else
 		const int descriptionLineHeight = IsSmallFontTall() ? 20 : 18;
+#endif
 		const int descriptionMarginTop = IsSmallFontTall() ? 10 : 16;
 
 		optionDescription[0] = '\0';
@@ -560,13 +574,20 @@ void UiSettingsMenu()
 
 		constexpr int ListItemHeight = 26;
 		rectList = { uiRectangle.position + Displacement { 50, 204 },
+#ifdef __N64__
+			// v0.9.6 prueba 13: la lista deja 40 px mas para la explicacion, que ahora ocupa hasta 4 lineas
+			Size { uiRectangle.size.width - 100, std::min<int>(static_cast<int>(vecDialogItems.size()) * ListItemHeight, uiRectangle.size.height - 312) } };
+		rectDescription = { rectList.position + Displacement { -26, rectList.size.height + descriptionMarginTop },
+			Size { uiRectangle.size.width - 50, std::min(4 * descriptionLineHeight + 4, uiRectangle.size.height - (rectList.position.y - uiRectangle.position.y) - rectList.size.height - descriptionMarginTop) } };
+#else
 			Size { uiRectangle.size.width - 100, std::min<int>(static_cast<int>(vecDialogItems.size()) * ListItemHeight, uiRectangle.size.height - 272) } };
 		rectDescription = { rectList.position + Displacement { -26, rectList.size.height + descriptionMarginTop },
 			Size { uiRectangle.size.width - 50, 80 - descriptionMarginTop } };
+#endif
 		vecDialog.push_back(std::make_unique<UiScrollbar>((*ArtScrollBarBackground)[0], (*ArtScrollBarThumb)[0],
 		    *ArtScrollBarArrow, MakeSdlRect(rectList.position.x + rectList.size.width + 5, rectList.position.y, 25, rectList.size.height)));
 		vecDialog.push_back(std::make_unique<UiArtText>(optionDescription, MakeSdlRect(rectDescription),
-		    UiFlags::FontSize12 | UiFlags::ColorUiSilverDark | UiFlags::AlignCenter, 1, descriptionLineHeight));
+		    N64DescFlag | UiFlags::ColorUiSilverDark | UiFlags::AlignCenter, 1, descriptionLineHeight));
 		vecDialog.push_back(std::make_unique<UiList>(vecDialogItems, rectList.size.height / ListItemHeight,
 		    rectList.position.x, rectList.position.y, rectList.size.width, ListItemHeight, UiFlags::FontSize24 | UiFlags::AlignCenter));
 

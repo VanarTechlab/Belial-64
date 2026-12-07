@@ -3057,4 +3057,8 @@ bool WitchWillBuy(const Item &item)
 	return rv;
 }
 
+#ifdef __N64__
+bool N64StoreTextFullSize() { return IsTextFullSize; } // v0.9.6 (scrollrt.cpp)
+#endif
+
 } // namespace devilution

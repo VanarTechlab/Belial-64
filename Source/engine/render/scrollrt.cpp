@@ -37,6 +37,7 @@
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
 #include "engine/render/light_render.hpp"
+#include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
 #include "engine/trn.hpp"
 #include "engine/world_tile.hpp"
@@ -103,6 +104,12 @@ extern "C" unsigned n64_panel_serial(void);
 extern "C" int n64_panel_occluder(int *x0, int *y0, int *x1, int *y1);
 void CalculatePanelAreas();
 int N64OccX0, N64OccY0, N64OccX1, N64OccY1;
+void N64CheckMonsterAnim(const Monster &monster); // monster.cpp, v0.9.6 prueba 13 (medicion)
+// v0.9.6 prueba 10 (medicion): contadores de dun_render.cpp (fuera del espacio anonimo)
+extern bool N64TileStatOn;
+extern unsigned N64TileStatCount[24];
+extern unsigned N64TileStatUs[24];
+extern unsigned N64TileStatPixels[24];
 const uint8_t *N64OccPixels;
 bool N64UiStoreOnly();
 SDL_Surface *n64OverlaySurfaceFwd();
@@ -159,11 +166,34 @@ bool N64FloorValid = false;
 uint32_t N64FloorLastKey = 1;
 unsigned N64FloorReused = 0;
 unsigned N64FloorDrawn = 0;
+// v0.9.6 prueba 8: paredes guardadas. Imagen del suelo + todo lo que no se mueve (paredes, arcos, cadaveres,
+// objetos y objetos del suelo quietos) que se desplaza con la camara como el suelo; en cada cuadro solo se
+// redibujan el borde que entra, las casillas que cambiaron y las zonas de lo que se mueve (scrollrt DrawGame).
+// N64TileDrawMode: 0 todo (normal), 1 solo lo fijo, 2 solo lo que se mueve (con N64ClxMeasure: solo medir).
+int N64TileDrawMode = 0;
+// clx_render.cpp (medir sin dibujar)
+extern bool N64ClxMeasure;
+extern int N64ClxRectX0[], N64ClxRectY0[], N64ClxRectX1[], N64ClxRectY1[];
+extern int N64ClxRectCount;
+extern bool N64ClxRectOverflow;
+bool N64ClipActive = false; // dibujando en un trozo de la pantalla (las coordenadas van desplazadas)
+int N64ClipOriginX = 0;
+int N64ClipOriginY = 0;
+std::unique_ptr<uint8_t[], N64FreeDeleter> N64WallSave;
+size_t N64WallSaveSize = 0;
+bool N64WallValid = false;
+void N64FreeWallSave()
+{
+	N64WallSave = nullptr;
+	N64WallSaveSize = 0;
+	N64WallValid = false;
+}
 void N64FreeFloorSave()
 {
 	N64FloorSave = nullptr;
 	N64FloorSaveSize = 0;
 	N64FloorValid = false;
+	N64FreeWallSave(); // prueba 8: la de las paredes va con la del suelo (se suelta para dejar sitio)
 }
 // f2v50: capa aparte de 640x480 para el texto de las misiones y las tiendas (hechos para 640x480).
 // El RDP la reduce a toda la pantalla encima del mundo (el indice 0 es transparente). Asi el juego
@@ -171,6 +201,7 @@ void N64FreeFloorSave()
 extern "C" void n64_overlay_attach(uint8_t *pixels, int pitch);
 extern Rectangle UIRectangle;
 extern bool N64OverlayDrawing;
+extern "C" int n64_overlay_black(void);
 SDL_Surface *n64OverlaySurface;
 extern bool N64UiMode;
 extern "C" void n64_infotext_attach(uint8_t *px, int pitch, int w, int h);
@@ -203,6 +234,88 @@ bool N64WantUiMode()
 bool N64UiStoreOnly()
 {
 	return N64UiMode && !(invflag || CharFlag || SpellbookFlag || QuestLogIsOpen || SpellSelectFlag || IsStashOpen || IsVisualStoreOpen || gmenu_is_active());
+}
+// v0.9.6: "solo paneles": inventario, personaje, libro de hechizos o misiones abiertos, sin tienda, texto,
+// lista rapida de hechizos ni menu de START. No se dibuja el panel de abajo (frascos, botones, cinturon) y
+// la capa de 640x480 se amplia a la zona de los paneles abiertos (sdl_n64.c, n64_overlay_view).
+bool N64PanelsOnly()
+{
+	return N64UiMode && (invflag || CharFlag || SpellbookFlag || QuestLogIsOpen || IsStashOpen) // prueba 3: baul de Gillian
+	    && !(SpellSelectFlag || IsVisualStoreOpen || IsPlayerInStore() || qtextflag || gmenu_is_active() || MyPlayerIsDead);
+}
+// v0.9.6 prueba 6: lista rapida de hechizos (boton L) sin el panel de abajo; el nombre del hechizo va en una caja
+// propia debajo de los iconos (N64DrawSpellInfo)
+bool N64SpellListOnly()
+{
+	return N64UiMode && SpellSelectFlag && !(IsPlayerInStore() || qtextflag || gmenu_is_active() || MyPlayerIsDead);
+}
+// trozo de la capa de 640x480 que se ve en toda la pantalla (4:3); con los paneles a lo alto
+Rectangle N64OverlayWindow { { 0, 0 }, { 640, 480 } };
+bool N64StoreTextFullSize(); // stores.cpp
+// v0.9.6 prueba 2: ventana 4:3 que contiene el rectangulo r (centrada en el; alineada a un lado si se pide)
+Rectangle N64FitWindow(int ux0, int uy0, int ux1, int uy1, int align)
+{
+	int h = uy1 - uy0;
+	int w = h * 4 / 3;
+	if (w < ux1 - ux0) {
+		w = ux1 - ux0;
+		h = w * 3 / 4;
+	}
+	int x0;
+	if (align < 0)
+		x0 = ux0;
+	else if (align > 0)
+		x0 = ux1 - w;
+	else
+		x0 = (ux0 + ux1 - w) / 2;
+	return { { x0, (uy0 + uy1 - h) / 2 }, { w, h } };
+}
+extern "C" void n64_overlay_view(int x0, int y0, int w, int h);
+extern "C" void n64_set_controls(int walkDpad, int swapZL); // sdl_n64.c, v0.9.6 prueba 4
+extern "C" void n64_set_where(int lvl, int ui);
+extern "C" int n64_wall_ab(void);   // sdl_n64.c, v0.9.6 prueba 8
+extern "C" void n64_set_walls(int on);             // sdl_n64.c, v0.9.6 prueba 5 (registro)
+void N64UpdateOverlayWindow()
+{
+	Rectangle win { { 0, 0 }, { 640, 480 } };
+	if (N64PanelsOnly()) {
+		// v0.9.8 rc4: el panel de los objetos unicos va donde la ficha del personaje (izquierda): mientras se ve,
+		// la vista abarca tambien ese lado (con solo el inventario quedaba casi fuera, FOTO de Vanar)
+		const bool left = CharFlag || QuestLogIsOpen || IsStashOpen || ShowUniqueItemInfoBox;
+		const bool right = invflag || SpellbookFlag;
+		const Rectangle &l = GetLeftPanel();
+		const Rectangle &r = GetRightPanel();
+		int ux0 = 640, uy0 = 480, ux1 = 0, uy1 = 0;
+		auto add = [&](const Rectangle &p) {
+			ux0 = std::min<int>(ux0, p.position.x);
+			uy0 = std::min<int>(uy0, p.position.y);
+			ux1 = std::max<int>(ux1, p.position.x + p.size.width);
+			uy1 = std::max<int>(uy1, p.position.y + p.size.height);
+		};
+		if (left)
+			add(l);
+		if (right)
+			add(r);
+		if (ux1 > ux0 && uy1 > uy0) {
+			// pegado a la izquierda o a la derecha si solo hay un panel: el mundo se ve al otro lado
+			win = N64FitWindow(ux0, uy0, ux1, uy1, (left && !right) ? -1 : ((right && !left) ? 1 : 0));
+		}
+	} else if (N64UiStoreOnly() && leveltype == DTYPE_TOWN && !gmenu_is_active()) {
+		// v0.9.6 prueba 2: hablando con un aldeano no hay panel abajo: la caja del dialogo o de la tienda
+		// se ve centrada y mas grande. Caja ancha (texto de mision, listas de la tienda): x 24..616;
+		// caja estrecha (opciones del aldeano): x 344..616. Las dos de la fila 22 a la 328.
+		if (qtextflag || N64StoreTextFullSize())
+			win = N64FitWindow(24, 22, 616, 328, 0);
+		else
+			win = N64FitWindow(344, 22, 616, 328, 0);
+	}
+	if (win.position != N64OverlayWindow.position || win.size != N64OverlayWindow.size) {
+		N64OverlayWindow = win;
+		n64_log("capa de menus: se ve x %d y %d, %dx%d", win.position.x, win.position.y, win.size.width, win.size.height);
+	}
+	n64_overlay_view(win.position.x, win.position.y, win.size.width, win.size.height);
+	// v0.9.6 prueba 3: cinturon 2x4 a la izquierda con solo el inventario abierto (ahi se ve el mundo)
+	N64SetBeltLeft(N64PanelsOnly() && invflag && !(CharFlag || QuestLogIsOpen || IsStashOpen));
 }
 void N64UpdateUiMode()
 {
@@ -263,7 +376,10 @@ void N64UpdateUiMode()
 	if (N64UiMode)
 		n64_overlay_attach(static_cast<uint8_t *>(n64OverlaySurface->pixels), n64OverlaySurface->pitch);
 	// f2v76: con el menu de START abierto nunca se ve el panel (tampoco si no hubo capa de menus)
-	n64_panel_visible((N64UiMode && !N64UiStoreOnly()) || gmenu_is_active() ? 0 : 1);
+	// v0.9.6: hablando con un aldeano (tiendas y textos en el pueblo) tampoco: el dialogo se ve limpio
+	const bool n64TalkingInTown = N64UiStoreOnly() && leveltype == DTYPE_TOWN;
+	n64_panel_visible((N64UiMode && !N64UiStoreOnly()) || n64TalkingInTown || gmenu_is_active() ? 0 : 1);
+	N64UpdateOverlayWindow();
 	static bool n64StoreOnlySeen = false;
 	if (N64UiStoreOnly() != n64StoreOnlySeen) {
 		n64StoreOnlySeen = N64UiStoreOnly();
@@ -584,6 +700,9 @@ void DrawMonster(const Surface &out, Point tilePosition, Point targetBufferPosit
 		return;
 	}
 
+#ifdef __N64__
+	N64CheckMonsterAnim(monster);
+#endif
 	const ClxSprite sprite = monster.animInfo.currentSprite();
 
 	if (!IsTileLit(tilePosition)) {
@@ -883,6 +1002,32 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
  * @param tilePosition dPiece coordinates
  * @param targetBufferPosition Target buffer coordinate
  */
+#ifdef __N64__
+unsigned N64FloorStatFrames = 0, N64FloorStatSkipSave = 0, N64FloorWhyKey = 0, N64FloorWhyEdge = 0, N64FloorWhyOcc = 0;
+// v0.9.6 prueba 10 (medicion): cada 300 cuadros, en que se va el tiempo de las paredes y por que se redibuja el suelo
+void N64LogTileStats()
+{
+	const unsigned f = N64FloorStatFrames;
+	n64_log("suelo %u cuadros: copia ahorrada (quieto) %u; casillas redibujadas por luz o pieza %u, por borde %u, por panel %u",
+	    f, N64FloorStatSkipSave, N64FloorWhyKey, N64FloorWhyEdge, N64FloorWhyOcc);
+	static const char *const luz[3] = { "negra", "plena", "tabla" };
+	static const char *const forma[4] = { "cuadrado", "cuadradoT", "triangulo", "trapecio" };
+	unsigned totUs = 0;
+	for (unsigned v : N64TileStatUs)
+		totUs += v;
+	n64_log("paredes por tipo: total %u decimas de ms por cuadro (us por cuadro / trozos por cuadro / pixeles por cuadro):", f ? totUs * 10 / 1000 / f : 0U);
+	for (int i = 0; i < 24; i++) {
+		if (N64TileStatCount[i] == 0)
+			continue;
+		n64_log("  luz %s, %s, %s: %u us, %u trozos, %u px", luz[i / 8], forma[(i / 2) & 3], (i & 1) ? "con mascara" : "maciza",
+		    f ? N64TileStatUs[i] / f : 0U, f ? N64TileStatCount[i] / f : 0U, f ? N64TileStatPixels[i] / f : 0U);
+	}
+	for (int i = 0; i < 24; i++)
+		N64TileStatCount[i] = N64TileStatUs[i] = N64TileStatPixels[i] = 0;
+	N64FloorStatFrames = N64FloorStatSkipSave = N64FloorWhyKey = N64FloorWhyEdge = N64FloorWhyOcc = 0;
+}
+#endif
+
 void DrawFloorTile(const Surface &out, const Lightmap &lightmap, Point tilePosition, Point targetBufferPosition)
 {
 	const int lightTableIndex = dLight[tilePosition.x][tilePosition.y];
@@ -997,9 +1142,19 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 	const int lightTableIndex = dLight[tilePosition.x][tilePosition.y];
 
 #ifdef __N64__
-	const unsigned n64C0 = n64_us();
-	DrawCell(out, lightmap, tilePosition, targetBufferPosition, lightTableIndex);
-	n64_prof_add(29, n64_us() - n64C0); // f2v48: paredes (piezas de la casilla)
+	// prueba 8: dibujando un trozo de la pantalla, las casillas que no pueden tocarlo no se dibujan
+	// (paredes hasta 256 de alto; sprites hasta ~160 de ancho y 224 de alto, +64 si van andando)
+	if (N64ClipActive && (targetBufferPosition.x > out.w() + 128 || targetBufferPosition.x + 256 < 0
+	        || targetBufferPosition.y - 320 > out.h() || targetBufferPosition.y + 96 < 0))
+		return;
+	// 0 = todo; 1 = solo lo que no se mueve; 2 = solo lo que se mueve
+	const auto n64Draw = [](bool moving) { return N64TileDrawMode == 0 || (moving ? N64TileDrawMode == 2 : N64TileDrawMode == 1); };
+	if (n64Draw(false)) {
+		const unsigned n64C0 = n64_us();
+		// v0.9.6 rc1: los contadores por tipo de trozo (prueba 10) ya no se encienden
+		DrawCell(out, lightmap, tilePosition, targetBufferPosition, lightTableIndex);
+		n64_prof_add(29, n64_us() - n64C0); // f2v48: paredes (piezas de la casilla)
+	}
 #else
 	DrawCell(out, lightmap, tilePosition, targetBufferPosition, lightTableIndex);
 #endif
@@ -1013,11 +1168,19 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 	}
 #endif
 
+#ifdef __N64__
+	if (MissilePreFlag && n64Draw(true)) {
+#else
 	if (MissilePreFlag) {
+#endif
 		DrawMissile(out, tilePosition, targetBufferPosition, true, lightTableIndex);
 	}
 
+#ifdef __N64__
+	if (lightTableIndex < LightsMax && bDead != 0 && n64Draw(false)) {
+#else
 	if (lightTableIndex < LightsMax && bDead != 0) {
+#endif
 		const Corpse &corpse = Corpses[(bDead & 0x1F) - 1];
 		const Point position { targetBufferPosition.x - CalculateSpriteTileCenterX(corpse.width), targetBufferPosition.y };
 		const ClxSprite sprite = corpse.spritesForDirection(static_cast<Direction>((bDead >> 5) & 7))[corpse.frame];
@@ -1033,6 +1196,22 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 	const Object *object = lightTableIndex < LightsMax
 	    ? FindObjectAtPosition(tilePosition)
 	    : nullptr;
+#ifdef __N64__
+	// objetos animados o con el contorno del cursor y objetos del suelo cayendo o con contorno: se mueven
+	const bool n64ObjMoving = object != nullptr && (object->_oAnimFlag != 0 || object == ObjectUnderCursor);
+	const bool n64ItemMoving = bItem > 0 && (Items[bItem - 1]._iAnimFlag || bItem - 1 == pcursitem);
+	if (object != nullptr && object->_oPreFlag && n64Draw(n64ObjMoving)) {
+		DrawObject(out, *object, tilePosition, targetBufferPosition, lightTableIndex);
+	}
+	if (bItem > 0 && !Items[bItem - 1]._iPostDraw && n64Draw(n64ItemMoving)) {
+		DrawItem(out, static_cast<int8_t>(bItem - 1), targetBufferPosition, lightTableIndex);
+	}
+
+	if (TileContainsDeadPlayer(tilePosition) && n64Draw(true)) {
+		DrawDeadPlayer(out, tilePosition, targetBufferPosition, lightTableIndex);
+	}
+	Player *player = n64Draw(true) ? PlayerAtPosition(tilePosition) : nullptr;
+#else
 	if (object != nullptr && object->_oPreFlag) {
 		DrawObject(out, *object, tilePosition, targetBufferPosition, lightTableIndex);
 	}
@@ -1044,6 +1223,7 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 		DrawDeadPlayer(out, tilePosition, targetBufferPosition, lightTableIndex);
 	}
 	Player *player = PlayerAtPosition(tilePosition);
+#endif
 	if (player != nullptr) {
 		const uint8_t pid = player->getId();
 		assert(pid < MAX_PLRS);
@@ -1080,7 +1260,11 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 		}
 	}
 
+#ifdef __N64__
+	Monster *monster = n64Draw(true) ? FindMonsterAtPosition(tilePosition) : nullptr;
+#else
 	Monster *monster = FindMonsterAtPosition(tilePosition);
+#endif
 	if (monster != nullptr) {
 		auto mid = monster->getId();
 		assert(mid < MaxMonsters);
@@ -1117,6 +1301,19 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 		}
 	}
 
+#ifdef __N64__
+	if (n64Draw(true))
+		DrawMissile(out, tilePosition, targetBufferPosition, false, lightTableIndex);
+
+	if (object != nullptr && !object->_oPreFlag && n64Draw(n64ObjMoving)) {
+		DrawObject(out, *object, tilePosition, targetBufferPosition, lightTableIndex);
+	}
+	if (bItem > 0 && Items[bItem - 1]._iPostDraw && n64Draw(n64ItemMoving)) {
+		DrawItem(out, static_cast<int8_t>(bItem - 1), targetBufferPosition, lightTableIndex);
+	}
+	if (!n64Draw(false))
+		return; // arcos y hojas: no se mueven
+#else
 	DrawMissile(out, tilePosition, targetBufferPosition, false, lightTableIndex);
 
 	if (object != nullptr && !object->_oPreFlag) {
@@ -1125,6 +1322,7 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 	if (bItem > 0 && Items[bItem - 1]._iPostDraw) {
 		DrawItem(out, static_cast<int8_t>(bItem - 1), targetBufferPosition, lightTableIndex);
 	}
+#endif
 
 	if (leveltype != DTYPE_TOWN) {
 		const bool perPixelLighting = *GetOptions().Graphics.perPixelLighting;
@@ -1154,7 +1352,11 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 		// Tree leaves should always cover player when entering or leaving the tile,
 		// So delay the rendering until after the next row is being drawn.
 		// This could probably have been better solved by sprites in screen space.
+#ifdef __N64__
+		if (tilePosition.x > 0 && tilePosition.y > 0 && targetBufferPosition.y + (N64ClipActive ? N64ClipOriginY : 0) > TILE_HEIGHT) {
+#else
 		if (tilePosition.x > 0 && tilePosition.y > 0 && targetBufferPosition.y > TILE_HEIGHT) {
+#endif
 			const int8_t bArch = dSpecial[tilePosition.x - 1][tilePosition.y - 1] - 1;
 			if (bArch >= 0)
 				ClxDraw(out, targetBufferPosition + Displacement { 0, -TILE_HEIGHT }, (*pSpecialCels)[bArch]);
@@ -1225,7 +1427,11 @@ void DrawTileContent(const Surface &out, const Lightmap &lightmap, Point tilePos
 #ifdef _DEBUG
 				DebugCoordsMap[tilePosition.x + (tilePosition.y * MAXDUNX)] = targetBufferPosition;
 #endif
+#ifdef __N64__
+				if (tilePosition.x + 1 < MAXDUNX && tilePosition.y - 1 >= 0 && targetBufferPosition.x + (N64ClipActive ? N64ClipOriginX : 0) + TILE_WIDTH <= gnScreenWidth) {
+#else
 				if (tilePosition.x + 1 < MAXDUNX && tilePosition.y - 1 >= 0 && targetBufferPosition.x + TILE_WIDTH <= gnScreenWidth) {
+#endif
 					// Render objects behind walls first to prevent sprites, that are moving
 					// between tiles, from poking through the walls as they exceed the tile bounds.
 					// A proper fix for this would probably be to layout the scene and render by
@@ -1262,6 +1468,325 @@ void DrawTileContent(const Surface &out, const Lightmap &lightmap, Point tilePos
 		}
 	}
 }
+
+#ifdef __N64__
+// ---------------- v0.9.6 prueba 8: paredes guardadas ----------------
+namespace {
+struct N64Rect {
+	int x0, y0, x1, y1;
+	int area() const { return (x1 - x0) * (y1 - y0); }
+};
+constexpr int N64MaxRects = 48;
+struct N64RectList {
+	N64Rect r[N64MaxRects];
+	int n = 0;
+	bool overflow = false;
+	void add(int x0, int y0, int x1, int y1, int fw, int fh)
+	{
+		x0 = std::max(0, x0);
+		y0 = std::max(0, y0);
+		x1 = std::min(fw, x1);
+		y1 = std::min(fh, y1);
+		if (x0 >= x1 || y0 >= y1)
+			return;
+		if (n >= N64MaxRects) {
+			overflow = true;
+			return;
+		}
+		r[n++] = { x0, y0, x1, y1 };
+	}
+	// junta los rectangulos que se tocan o estan a menos de 'gap' pixeles (menos pasadas por la pantalla)
+	void merge(int gap)
+	{
+		bool changed = true;
+		while (changed) {
+			changed = false;
+			for (int i = 0; i < n && !changed; i++) {
+				for (int j = i + 1; j < n; j++) {
+					if (r[i].x0 <= r[j].x1 + gap && r[j].x0 <= r[i].x1 + gap && r[i].y0 <= r[j].y1 + gap && r[j].y0 <= r[i].y1 + gap) {
+						r[i] = { std::min(r[i].x0, r[j].x0), std::min(r[i].y0, r[j].y0), std::max(r[i].x1, r[j].x1), std::max(r[i].y1, r[j].y1) };
+						r[j] = r[--n];
+						changed = true;
+						break;
+					}
+				}
+			}
+		}
+	}
+	int area() const
+	{
+		int a = 0;
+		for (int i = 0; i < n; i++)
+			a += r[i].area();
+		return a;
+	}
+};
+unsigned N64WallStatFrames, N64WallStatReuse, N64WallStatFull, N64WallStatNormal, N64WallStatStaticPct, N64WallStatDynPct, N64WallStatRects;
+
+// lo que no se mueve de una casilla (si cambia, la casilla se vuelve a dibujar en la imagen guardada)
+uint32_t N64StaticKey(Point t)
+{
+	uint32_t h = 2166136261U;
+	auto mix = [&h](uint32_t v) { h = (h ^ v) * 16777619U; };
+	mix(dPiece[t.x][t.y]);
+	mix(static_cast<uint32_t>(dLight[t.x][t.y]));
+	mix(TransList[dTransVal[t.x][t.y]] ? 1U : 0U);
+	mix(static_cast<uint32_t>(static_cast<uint8_t>(dSpecial[t.x][t.y])));
+	if (t.x > 0 && t.y > 0)
+		mix(static_cast<uint32_t>(static_cast<uint8_t>(dSpecial[t.x - 1][t.y - 1]))); // hojas del pueblo
+	mix(static_cast<uint32_t>(static_cast<uint8_t>(dCorpse[t.x][t.y])));
+	const int8_t bItem = dItem[t.x][t.y];
+	if (bItem > 0) {
+		const Item &it = Items[bItem - 1];
+		const bool moving = it._iAnimFlag || bItem - 1 == pcursitem;
+		mix(moving ? 0xFFFFU : (static_cast<uint32_t>(bItem) | (static_cast<uint32_t>(it._iCurs) << 8)));
+	}
+	const Object *o = FindObjectAtPosition(t);
+	if (o != nullptr) {
+		const bool moving = o->_oAnimFlag != 0 || o == ObjectUnderCursor;
+		mix(moving ? 0xFFFFFU : (static_cast<uint32_t>(o - &Objects[0]) | (o->_oAnimFrame << 10) | (o->_oPreFlag ? (1U << 30) : 0U)));
+	}
+	return h;
+}
+
+void N64DrawClipped(const Surface &out, const Lightmap &lightmap, Point position, Point offsetPoint, int rows, int columns, const N64Rect &rc, int mode)
+{
+	const Surface sub = out.subregion(rc.x0, rc.y0, rc.x1 - rc.x0, rc.y1 - rc.y0);
+	N64ClipActive = true;
+	N64ClipOriginX = rc.x0;
+	N64ClipOriginY = rc.y0;
+	N64TileDrawMode = mode;
+	DrawTileContent(sub, lightmap, position, offsetPoint - Displacement { rc.x0, rc.y0 }, rows, columns);
+	N64TileDrawMode = 0;
+	N64ClipActive = false;
+	N64ClipOriginX = 0;
+	N64ClipOriginY = 0;
+}
+
+// el suelo de este cuadro (N64FloorSave) dentro del rectangulo
+void N64RestoreFloor(const Surface &out, const N64Rect &rc, int fw)
+{
+	for (int y = rc.y0; y < rc.y1; y++)
+		memcpy(out.at(rc.x0, y), &N64FloorSave[static_cast<size_t>(y) * fw + rc.x0], static_cast<size_t>(rc.x1 - rc.x0));
+}
+} // namespace
+
+// En lugar de DrawTileContent (con el suelo de este cuadro ya en 'out' y guardado en N64FloorSave)
+void N64DrawTileContentCached(const Surface &out, const Lightmap &lightmap, Point position, Displacement offset, int rows, int columns)
+{
+	// v0.9.6 prueba 9: APAGADO. MEDIDO (prueba 8, A/B cada 30 s): las paredes bajaban ~6 ms pero el resto del mundo
+	// subia ~12 ms (medir, copiar la imagen guardada, recorrer las casillas en cada zona) y en las cuevas daba 12-18 fps
+	// con ellas frente a 16-19 sin ellas; ademas ocupaba ~127 KiB. Se deja el codigo por si se retoma.
+	constexpr bool N64WallCacheOn = false;
+	if (!N64WallCacheOn) {
+		n64_set_walls(0);
+		N64WallValid = false;
+		DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
+		return;
+	}
+	// ROM de medicion: 30 s con paredes guardadas y 30 s sin ellas, alternando (la linea "medida" dice cual)
+	if (n64_wall_ab() != 0 && ((SDL_GetTicks() / 30000U) & 1U) != 0) {
+		n64_set_walls(0);
+		N64WallValid = false;
+		DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
+		return;
+	}
+	n64_set_walls(1);
+	const int fw = out.w();
+	const int fh = out.h();
+	const Point offsetPoint = Point {} + offset;
+	const size_t need = static_cast<size_t>(fw) * static_cast<size_t>(fh);
+	static int skipFrames = 0;
+	static int failStreak = 0;
+	static uint32_t keyTab[64][64];
+	static Point wPos;
+	static Displacement wOff;
+	static uint32_t wEnv = 0;
+	static bool wOcc = false;
+	static int wOccX0, wOccY0, wOccX1, wOccY1;
+	N64WallStatFrames++;
+	auto logStats = []() {
+		if (N64WallStatFrames < 300)
+			return;
+		const unsigned f = N64WallStatFrames;
+		const unsigned used = N64WallStatReuse + N64WallStatFull;
+		n64_log("paredes guardadas: %u cuadros: reutilizadas %u, rehechas %u, normal %u; zona fija redibujada %u%%, zona de lo que se mueve %u%%, %u rectangulos por cuadro",
+		    f, N64WallStatReuse, N64WallStatFull, N64WallStatNormal, used ? N64WallStatStaticPct / used : 0U, used ? N64WallStatDynPct / used : 0U, used ? N64WallStatRects / used : 0U);
+		N64WallStatFrames = N64WallStatReuse = N64WallStatFull = N64WallStatNormal = N64WallStatStaticPct = N64WallStatDynPct = N64WallStatRects = 0;
+	};
+	auto normal = [&]() {
+		N64WallValid = false;
+		DrawTileContent(out, lightmap, position, offsetPoint, rows, columns);
+		N64WallStatNormal++;
+		logStats();
+	};
+	if (!N64FloorValid || N64FloorSave == nullptr || N64FloorSaveSize != need || (fw & 7) != 0 || skipFrames > 0) {
+		if (skipFrames > 0)
+			skipFrames--;
+		normal();
+		return;
+	}
+	// 1. medir donde va lo que se mueve (sin dibujar)
+	N64ClxRectCount = 0;
+	N64ClxRectOverflow = false;
+	N64ClxMeasure = true;
+	N64TileDrawMode = 2;
+	DrawTileContent(out, lightmap, position, offsetPoint, rows, columns);
+	N64TileDrawMode = 0;
+	N64ClxMeasure = false;
+	N64RectList dyn;
+	for (int i = 0; i < N64ClxRectCount; i++)
+		dyn.add(N64ClxRectX0[i], N64ClxRectY0[i], N64ClxRectX1[i], N64ClxRectY1[i], fw, fh);
+	dyn.merge(16);
+	const int screenArea = fw * fh;
+	if (N64ClxRectOverflow || dyn.overflow || dyn.area() * 10 > screenArea * 6) {
+		normal(); // demasiado movimiento: no compensa
+		return;
+	}
+	// 2. imagen de lo que no se mueve
+	if (N64WallSaveSize != need) {
+		N64WallSave = nullptr;
+		N64WallSaveSize = 0;
+		N64WallValid = false;
+		if (n64_heap_free_kib() > static_cast<int>(need / 1024) + 300) {
+			N64WallSave.reset(static_cast<uint8_t *>(memalign(64, need)));
+			if (N64WallSave != nullptr)
+				N64WallSaveSize = need;
+		}
+		if (N64WallSave == nullptr) {
+			skipFrames = 60; // sin memoria: se vuelve a intentar mas tarde
+			normal();
+			return;
+		}
+	}
+	const bool occOn = N64OccPixels == out.begin();
+	uint32_t env = 2166136261U;
+	{
+		auto mix = [&env](uint32_t v) { env = (env ^ v) * 16777619U; };
+		mix(static_cast<uint32_t>(fw) | (static_cast<uint32_t>(fh) << 16));
+		mix(static_cast<uint32_t>(currlevel) | (static_cast<uint32_t>(leveltype) << 8) | (static_cast<uint32_t>(setlevel) << 16));
+		mix(static_cast<uint32_t>(MicroTileLen));
+	}
+	auto forEachTile = [&](auto &&fn) {
+		Point tp = position;
+		Point sp = offsetPoint;
+		int cols = columns;
+		for (int i = 0; i < rows + MicroTileLen; i++) {
+			for (int j = 0; j < cols; j++, tp += Direction::East, sp.x += TILE_WIDTH) {
+				if (InDungeonBounds(tp))
+					fn(tp, sp);
+			}
+			tp += Displacement(Direction::West) * cols;
+			sp.x -= cols * TILE_WIDTH;
+			sp.y += TILE_HEIGHT / 2;
+			if ((i & 1) != 0) {
+				tp.x++;
+				cols--;
+				sp.x += TILE_WIDTH / 2;
+			} else {
+				tp.y++;
+				cols++;
+				sp.x -= TILE_WIDTH / 2;
+			}
+		}
+	};
+	const int wallTop = std::max<int>((MicroTileLen / 2) * TILE_HEIGHT, 192) + 8;
+	bool reuse = N64WallValid && env == wEnv;
+	int sdx = 0;
+	int sdy = 0;
+	N64RectList st;
+	if (reuse) {
+		const Displacement sh = (position - wPos).worldToScreen() + (offset - wOff);
+		sdx = sh.deltaX;
+		sdy = sh.deltaY;
+		if ((sdx & 1) != 0 || std::abs(sdx) >= fw - TILE_WIDTH || std::abs(sdy) >= fh - TILE_HEIGHT)
+			reuse = false;
+	}
+	if (reuse) {
+		const int cw = fw - std::abs(sdx);
+		const int ch = fh - std::abs(sdy);
+		const int dx0 = std::max(0, sdx);
+		const int dy0 = std::max(0, sdy);
+		if (sdx != 0 || sdy != 0 || true) {
+			if (n64_rdp_blit8(out.at(0, 0), out.pitch(), fh, dx0, dy0, N64WallSave.get(), fw, fh, std::max(0, -sdx), std::max(0, -sdy), cw, ch) == 0)
+				reuse = false;
+		}
+		if (reuse) {
+			// borde que entra (ahi solo hay suelo)
+			if (dx0 > 0)
+				st.add(0, 0, dx0, fh, fw, fh);
+			if (dx0 + cw < fw)
+				st.add(dx0 + cw, 0, fw, fh, fw, fh);
+			if (dy0 > 0)
+				st.add(0, 0, fw, dy0, fw, fh);
+			if (dy0 + ch < fh)
+				st.add(0, dy0 + ch, fw, fh, fw, fh);
+			// lo que estaba bajo el panel no se dibujo
+			if (wOcc)
+				st.add(wOccX0 + sdx - 8, wOccY0 + sdy - 8, wOccX1 + sdx + 8, wOccY1 + sdy + 8, fw, fh);
+			// casillas cuyo contenido fijo cambio (luz, puertas, transparencia, objetos...)
+			forEachTile([&](Point tp, Point sp) {
+				uint32_t &slot = keyTab[tp.x & 63][tp.y & 63];
+				const uint32_t k = N64StaticKey(tp);
+				if (slot != k) {
+					st.add(sp.x - TILE_WIDTH, sp.y - wallTop, sp.x + 2 * TILE_WIDTH, sp.y + TILE_HEIGHT, fw, fh);
+					slot = k;
+				}
+			});
+			st.merge(8);
+			if (st.overflow || st.area() * 100 > screenArea * 55) {
+				// casi todo cambio (por ejemplo la luz al dar un paso): mejor rehacerla entera
+				N64RestoreFloor(out, { 0, 0, fw, fh }, fw);
+				reuse = false;
+			}
+		} else {
+			// el RDP no pudo: 'out' sigue con el suelo
+		}
+	}
+	if (reuse) {
+		for (int i = 0; i < st.n; i++) {
+			N64RestoreFloor(out, st.r[i], fw);
+			N64DrawClipped(out, lightmap, position, offsetPoint, rows, columns, st.r[i], 1);
+		}
+		N64WallStatReuse++;
+		N64WallStatStaticPct += static_cast<unsigned>(st.area() * 100 / screenArea);
+		failStreak = 0;
+	} else {
+		N64TileDrawMode = 1;
+		DrawTileContent(out, lightmap, position, offsetPoint, rows, columns);
+		N64TileDrawMode = 0;
+		forEachTile([&](Point tp, Point) { keyTab[tp.x & 63][tp.y & 63] = N64StaticKey(tp); });
+		N64WallStatFull++;
+		N64WallStatStaticPct += 100;
+		if (++failStreak >= 4) {
+			failStreak = 0;
+			skipFrames = 10; // cambia en cada cuadro (bolas de fuego, luces): unos cuadros sin guardar
+		}
+	}
+	// se guarda para el siguiente cuadro
+	if (n64_rdp_copy8(N64WallSave.get(), fw, out.at(0, 0), out.pitch(), fw, fh) == 0) {
+		for (int y = 0; y < fh; y++)
+			memcpy(&N64WallSave[static_cast<size_t>(y) * fw], out.at(0, y), static_cast<size_t>(fw));
+	}
+	wPos = position;
+	wOff = offset;
+	wEnv = env;
+	wOcc = occOn;
+	wOccX0 = N64OccX0;
+	wOccY0 = N64OccY0;
+	wOccX1 = N64OccX1;
+	wOccY1 = N64OccY1;
+	N64WallValid = true;
+	// 3. lo que se mueve, con sus paredes, en sus zonas
+	for (int i = 0; i < dyn.n; i++) {
+		N64RestoreFloor(out, dyn.r[i], fw);
+		N64DrawClipped(out, lightmap, position, offsetPoint, rows, columns, dyn.r[i], 0);
+	}
+	N64WallStatDynPct += static_cast<unsigned>(dyn.area() * 100 / screenArea);
+	N64WallStatRects += static_cast<unsigned>(dyn.n + (reuse ? st.n : 0));
+	logStats();
+}
+#endif
 
 void DrawDirtTile(const Surface &out, const Lightmap &lightmap, Point tilePosition, Point targetBufferPosition)
 {
@@ -1580,6 +2105,7 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 		};
 		const size_t need = static_cast<size_t>(fw) * static_cast<size_t>(fh);
 		bool full = true;
+		bool floorUnchanged = false;
 		int sdx = 0;
 		int sdy = 0;
 		if (N64FloorValid && N64FloorSaveSize == need && env == bEnv) {
@@ -1627,10 +2153,20 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 						const int vy1 = std::min(fh, sp.y + 1);
 						const int x0 = sp.x - sdx;
 						const int y0 = sp.y - (TILE_HEIGHT - 1) - sdy;
-						bool ok = slot == k && (vx0 >= vx1 || vy0 >= vy1 || (vx0 >= dx0 && vy0 >= dy0 && vx1 <= dx0 + cw && vy1 <= dy0 + ch));
-						if (ok && occOn && x0 < N64OccX1 && x0 + TILE_WIDTH > N64OccX0 && y0 < N64OccY1 && y0 + TILE_HEIGHT > N64OccY0)
+						const bool inArea = vx0 >= vx1 || vy0 >= vy1 || (vx0 >= dx0 && vy0 >= dy0 && vx1 <= dx0 + cw && vy1 <= dy0 + ch);
+						bool ok = slot == k && inArea;
+						// v0.9.6 prueba 10: sin desplazamiento la casilla tapa por el panel los mismos pixeles que antes
+						// (la zona del panel va en 'env'), asi que lo que se ve ya estaba dibujado. MEDIDO (prueba 9,
+						// catedral, quieto): 21 casillas redibujadas por cuadro sin moverse.
+						if (ok && occOn && (sdx | sdy) != 0 && x0 < N64OccX1 && x0 + TILE_WIDTH > N64OccX0 && y0 < N64OccY1 && y0 + TILE_HEIGHT > N64OccY0) {
 							ok = false; // estaba bajo el panel: no se dibujo
+							N64FloorWhyOcc++;
+						}
 						if (!ok) {
+							if (slot != k)
+								N64FloorWhyKey++;
+							else if (!inArea)
+								N64FloorWhyEdge++;
 							DrawFloorTile(out, lightmap, tp, sp);
 							redrawn++;
 						}
@@ -1642,6 +2178,8 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 				if (needFull) {
 					full = true;
 				} else {
+					if ((sdx | sdy) == 0 && redrawn == 0)
+						floorUnchanged = true; // v0.9.6 prueba 10: la imagen guardada ya es esta
 					n64_prof_add(32, 1);
 					n64_prof_add(33, redrawn);
 					if (redrawn == 0)
@@ -1661,6 +2199,11 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 			n64_prof_add(28, 1);
 		}
 		// se guarda el suelo de este cuadro para el siguiente
+		N64FloorStatFrames++;
+		if (floorUnchanged && N64FloorSave != nullptr && N64FloorSaveSize == need) {
+			// v0.9.6 prueba 10: quieto y sin casillas nuevas: no hace falta copiarlo otra vez
+			N64FloorStatSkipSave++;
+		} else {
 		N64FloorValid = false;
 		if (N64FloorSaveSize != need) {
 			N64FloorSave = nullptr;
@@ -1681,10 +2224,13 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 			bEnv = env;
 			N64FloorValid = true;
 		}
+		}
+		if (N64FloorStatFrames >= 300)
+			N64LogTileStats();
 	}
 	const unsigned n64F1 = n64_us();
 	n64_prof_add(3, n64F1 - n64F0);
-	DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
+	N64DrawTileContentCached(out, lightmap, position, offset, rows, columns); // v0.9.6 prueba 8: paredes guardadas
 	n64_prof_add(4, n64_us() - n64F1);
 #else
 	DrawFloor(out, lightmap, position, Point {} + offset, rows, columns);
@@ -1905,11 +2451,44 @@ void DrawView(const Surface &out, Point startPosition)
 #endif
 	if (IsPlayerInStore() && !qtextflag)
 		DrawSText(uiOut);
+#ifdef __N64__
+	// v0.9.6 prueba 2: en la capa el indice 0 es transparente: lo negro de los dibujos de los paneles
+	// (libro de hechizos) dejaba ver el mundo. Se pinta antes el hueco del panel de negro.
+	// prueba 3: el dibujo del libro escribe sus huecos con el indice 0 encima del relleno, asi que el negro
+	// se pone DESPUES de dibujar cada panel: lo que quede a 0 dentro del panel pasa a negro
+	auto n64BlackHoles = [&](const Rectangle &p) {
+		if (!N64OverlayDrawing)
+			return;
+		const auto n64Black = static_cast<uint8_t>(n64_overlay_black());
+		const int x0 = std::max(0, p.position.x), x1 = std::min<int>(uiOut.w(), p.position.x + p.size.width);
+		const int y0 = std::max(0, p.position.y), y1 = std::min<int>(uiOut.h(), p.position.y + p.size.height);
+		for (int y = y0; y < y1; y++) {
+			uint8_t *row = uiOut.at(0, y);
+			for (int x = x0; x < x1; x++)
+				if (row[x] == 0)
+					row[x] = n64Black;
+		}
+	};
+#endif
 	if (invflag) {
 		DrawInv(uiOut);
 	} else if (SpellbookFlag) {
 		DrawSpellBook(uiOut);
 	}
+#ifdef __N64__
+	if (invflag || SpellbookFlag)
+		n64BlackHoles(GetRightPanel());
+	if (N64BeltLeft()) {
+		// fondo negro detras del cinturon de la izquierda y el cinturon encima
+		const Rectangle b0 = InvRect[SLOTXY_BELT_FIRST];
+		const Point p0 = GetMainPanel().position + Displacement { b0.position.x - 3, b0.position.y - 3 };
+		const auto n64Black = static_cast<uint8_t>(n64_overlay_black());
+		for (int y = std::max(0, p0.y); y < std::min<int>(uiOut.h(), p0.y + 4 * 29 + 6); y++)
+			for (int x = std::max(0, p0.x); x < std::min<int>(uiOut.w(), p0.x + 2 * 29 + 6); x++)
+				*uiOut.at(x, y) = n64Black;
+		DrawInvBelt(uiOut);
+	}
+#endif
 
 	DrawDurIcon(uiOut);
 
@@ -1924,6 +2503,10 @@ void DrawView(const Surface &out, Point startPosition)
 	} else if (IsVisualStoreOpen) {
 		DrawVisualStore(uiOut);
 	}
+#ifdef __N64__
+	if (CharFlag || QuestLogIsOpen || IsStashOpen)
+		n64BlackHoles(GetLeftPanel());
+#endif
 
 	if (ShowUniqueItemInfoBox) {
 		DrawUniqueInfo(uiOut);
@@ -1965,7 +2548,17 @@ void DrawView(const Surface &out, Point startPosition)
 			// encima del panel: transparente (indice 0) salvo lo que dibujen los frascos
 			memset(n64PanelSurface->pixels, 0, static_cast<size_t>(n64PanelSurface->pitch) * N64PanelRow);
 		}
-		if (!(N64UiMode && gmenu_is_active())) {
+		if (N64SpellListOnly() && !InfoString.empty()) {
+			// v0.9.6 prueba 6: nombre del hechizo en una caja debajo de los iconos (sin el panel de abajo)
+			const int lines = 1 + static_cast<int>(std::count(InfoString.str().begin(), InfoString.str().end(), '\n'));
+			const int boxH = lines * 15 + 10;
+			const Rectangle box { { 150, 362 }, { 340, boxH } };
+			for (int i = 0; i < 2; i++)
+				DrawHalfTransparentRectTo(uiOut, box.position.x, box.position.y, box.size.width, box.size.height);
+			DrawString(uiOut, InfoString, { { box.position.x + 4, box.position.y + 5 }, { box.size.width - 8, boxH - 10 } },
+			    { .flags = InfoColor | UiFlags::AlignCenter | UiFlags::VerticalCenter, .spacing = 2, .lineHeight = 15 });
+		}
+		if (!(N64UiMode && (gmenu_is_active() || N64PanelsOnly() || N64SpellListOnly()))) { // v0.9.6: ni con solo paneles ni con la lista de hechizos
 			// f2v56: texto del cuadro en su capa (a tamano del juego) salvo en el modo interfaz
 			n64_infotext_show(0);
 			if (panelOut.surface != out.surface && panelOut.surface != n64OverlaySurface)
@@ -2403,6 +2996,13 @@ void DrawAndBlit()
 	if (N64UiMode)
 		RedrawEverything(); // la capa se borra en cada fotograma: el panel se vuelve a dibujar entero
 	{
+		// v0.9.6 prueba 4: menu Control. Cruceta para andar solo jugando sin menus ni paneles (ahi la cruceta
+		// sigue moviendo el cursor); Z / L intercambiados siempre que este puesto.
+		const auto &n64Ctl = GetOptions().Controller;
+		n64_set_controls(*n64Ctl.n64DpadMove && !N64UiMode && !MyPlayerIsDead && !ChatFlag ? 1 : 0, *n64Ctl.n64SwapZL ? 1 : 0);
+		n64_set_where(currlevel, N64UiMode ? 1 : 0);
+	}
+	{
 		void N64PouchSync(Player &player); // f2v89: el oro no ocupa casillas
 		N64PouchSync(*MyPlayer);
 		// v0.8.6: latido con menos del 30 % de vida (no con el menu de START ni en pausa)
@@ -2441,7 +3041,9 @@ void DrawAndBlit()
 #ifdef __N64__
 	if (!N64UiMode)
 		UndrawCursor(out);
-	if (N64UiMode && gmenu_is_active()) {
+	// v0.9.6: con solo paneles abiertos (inventario, personaje...) tampoco se dibuja el panel de abajo
+	const bool n64NoMainPanel = N64UiMode && (gmenu_is_active() || N64PanelsOnly() || N64SpellListOnly()); // prueba 6: lista de hechizos
+	if (n64NoMainPanel) {
 		// f2v53/54: con el menu de START no se ve el panel
 		drawHealth = drawMana = drawControlButtons = drawBelt = drawInfoBox = drawCtrlPan = false;
 	}
@@ -2512,17 +3114,33 @@ void DrawAndBlit()
 	if (drawChatInput) {
 		DrawChatBox(panelOut);
 	}
+#ifdef __N64__
+	if (!n64NoMainPanel) // v0.9.6: sin panel de abajo, tampoco su barra de experiencia
+#endif
 	DrawXPBar(panelOut);
 	N64_GUARD("tras DrawXPBar");
+#ifdef __N64__
+	if (!n64NoMainPanel)
+#endif
 	if (*GetOptions().Gameplay.showHealthValues)
 		DrawFlaskValues(panelOut, { mainPanel.position.x + 134, mainPanel.position.y + 28 }, MyPlayer->_pHitPoints.whole(), MyPlayer->_pMaxHP.whole());
+#ifdef __N64__
+	if (!n64NoMainPanel)
+#endif
 	if (*GetOptions().Gameplay.showManaValues)
 		DrawFlaskValues(panelOut, { mainPanel.position.x + mainPanel.size.width - 138, mainPanel.position.y + 28 },
 		    (HasAnyOf(InspectPlayer->_pIFlags, ItemSpecialEffect::NoMana) || MyPlayer->hasNoMana()) ? 0 : MyPlayer->_pMana.whole(),
 		    HasAnyOf(InspectPlayer->_pIFlags, ItemSpecialEffect::NoMana) ? 0 : MyPlayer->_pMaxMana.whole());
 #ifdef __N64__
-	if (*GetOptions().Gameplay.floatingInfoBox)
-		DrawFloatingInfoBox(N64UiOut(out));
+	// v0.9.6: con solo paneles la descripcion de los objetos va en la caja flotante (no hay cuadro de texto abajo)
+	if (*GetOptions().Gameplay.floatingInfoBox || N64PanelsOnly()) {
+		// v0.9.8: la caja va en la capa de menus: que sepa que dibuja ahi (su negro no es el indice 0, que alli es transparente)
+		const Surface n64InfoOut = N64UiOut(out);
+		const bool n64PrevOverlay = N64OverlayDrawing;
+		N64OverlayDrawing = n64InfoOut.surface != out.surface;
+		DrawFloatingInfoBox(n64InfoOut);
+		N64OverlayDrawing = n64PrevOverlay;
+	}
 #else
 	if (*GetOptions().Gameplay.floatingInfoBox)
 		DrawFloatingInfoBox(out);

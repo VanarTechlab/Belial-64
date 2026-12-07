@@ -16,6 +16,9 @@ enum class UiFlags : uint32_t {
 	FontSize42         = 1 << 3,
 	FontSize46         = 1 << 4,
 	FontSizeDialog     = 1 << 5,
+	// v0.9.6 prueba 13 (N64): letra de 16 (la de 12 ampliada). No quedan bits libres: es la combinacion 12 + dialogo,
+	// que no usaba nadie.
+	FontSize16         = (1 << 0) | (1 << 5),
 
 	ColorUiGold        = 1 << 6,
 	ColorUiSilver      = 1 << 7,
