@@ -4,6 +4,7 @@
  * Implementation of save game functionality.
  */
 #include "loadsave.h"
+#include "pack.h" // MJ28
 
 #include <climits>
 #include <cstddef>
@@ -2577,6 +2578,10 @@ std::expected<void, std::string> LoadGame(bool firstflag)
 		RemoveEmptyInventory(myPlayer);
 	}
 
+#ifdef __N64__
+	if (!firstflag)
+		N64Local2PReloadP2(); // MJ19: "cargar partida" tras morir los dos: el jugador 2 vuelve como estaba guardado
+#endif
 	RETURN_IF_ERROR(LoadGameLevel(firstflag, ENTRY_LOAD));
 	SetPlrAnims(myPlayer);
 	SyncPlrAnim(myPlayer);
@@ -2712,6 +2717,30 @@ std::expected<void, std::string> LoadGame(bool firstflag)
 		ProcessLightList();
 	}
 
+#ifdef __N64__
+	// MJ17: una partida guardada en "Multi Player" trae la marca del jugador 2 en dPlayer (se lee del archivo
+	// DESPUES de LoadGameLevel), y monstruos/misiles que lo apuntan. Al cargarla en un jugador solo existe
+	// Players[0] y DrawPlayer leia Players[1] -> pantalla azul. Se borra todo lo que apunta a jugadores que no hay.
+	{
+		const int nPlayers = static_cast<int>(Players.size());
+		for (int x = 0; x < MAXDUNX; x++) {
+			for (int y = 0; y < MAXDUNY; y++) {
+				const int v = std::abs(static_cast<int>(dPlayer[x][y]));
+				if (v > nPlayers)
+					dPlayer[x][y] = 0;
+			}
+		}
+		for (size_t i = 0; i < ActiveMonsterCount; i++) {
+			Monster &m = Monsters[ActiveMonsters[i]];
+			if ((m.flags & MFLAG_TARGETS_MONSTER) == 0 && m.enemy >= nPlayers)
+				m.enemy = 0;
+		}
+		for (Missile &missile : Missiles) {
+			if (missile.sourceType() == MissileSource::Player && missile._misource >= nPlayers)
+				missile._misource = 0;
+		}
+	}
+#endif
 	// convert stray manashield missiles into pManaShield flag
 	for (auto &missile : Missiles) {
 		if (missile._mitype == MissileID::ManaShield && !missile._miDelFlag) {
@@ -2731,6 +2760,65 @@ std::expected<void, std::string> LoadGame(bool firstflag)
 	gbIsHellfireSaveGame = gbIsHellfire;
 	return {};
 }
+
+#ifdef __N64__
+namespace {
+// MJ28: si un objeto sale IGUAL al recrearlo desde su forma resumida (la de "hero"), su copia completa en "heroitems"
+// sobra. Se comparan todos los campos que guarda SaveItem (menos posicion/animacion y _iStatFlag, que se recalcula).
+bool N64SameItem(const Item &a, const Item &b)
+{
+	return a._iSeed == b._iSeed && a._iCreateInfo == b._iCreateInfo && a._itype == b._itype && a._iIdentified == b._iIdentified
+	    && a._iMagical == b._iMagical && memcmp(a._iName, b._iName, sizeof(a._iName)) == 0
+	    && memcmp(a._iIName, b._iIName, sizeof(a._iIName)) == 0 && a._iLoc == b._iLoc && a._iClass == b._iClass
+	    && a._iCurs == b._iCurs && a._ivalue == b._ivalue && a._iIvalue == b._iIvalue && a._iMinDam == b._iMinDam
+	    && a._iMaxDam == b._iMaxDam && a._iAC == b._iAC && a._iFlags == b._iFlags && a._iMiscId == b._iMiscId
+	    && a._iSpell == b._iSpell && a._iCharges == b._iCharges && a._iMaxCharges == b._iMaxCharges
+	    && a._iDurability == b._iDurability && a._iMaxDur == b._iMaxDur && a._iPLDam == b._iPLDam
+	    && a._iPLToHit == b._iPLToHit && a._iPLAC == b._iPLAC && a._iPLStr == b._iPLStr && a._iPLMag == b._iPLMag
+	    && a._iPLDex == b._iPLDex && a._iPLVit == b._iPLVit && a._iPLFR == b._iPLFR && a._iPLLR == b._iPLLR
+	    && a._iPLMR == b._iPLMR && a._iPLMana.raw() == b._iPLMana.raw() && a._iPLHP.raw() == b._iPLHP.raw()
+	    && a._iPLDamMod == b._iPLDamMod && a._iPLGetHit == b._iPLGetHit && a._iPLLight == b._iPLLight
+	    && a._iSplLvlAdd == b._iSplLvlAdd && a._iRequest == b._iRequest && a._iUid == b._iUid
+	    && a._iFMinDam == b._iFMinDam && a._iFMaxDam == b._iFMaxDam && a._iLMinDam == b._iLMinDam
+	    && a._iLMaxDam == b._iLMaxDam && a._iPLEnAc == b._iPLEnAc && a._iPrePower == b._iPrePower
+	    && a._iSufPower == b._iSufPower && a._iVAdd1 == b._iVAdd1 && a._iVMult1 == b._iVMult1 && a._iVAdd2 == b._iVAdd2
+	    && a._iVMult2 == b._iVMult2 && a._iMinStr == b._iMinStr && a._iMinMag == b._iMinMag && a._iMinDex == b._iMinDex
+	    && a.IDidx == b.IDidx && a.dwBuff == b.dwBuff && a._iDamAcFlags == b._iDamAcFlags;
+}
+} // namespace
+
+bool N64HeroItemsRedundant(const Player &player)
+{
+	int checked = 0;
+	auto check = [&](const Item &item) {
+		if (item.isEmpty())
+			return true;
+		ItemPack packed;
+		PackItem(packed, item, gbIsHellfire);
+		Item again;
+		UnPackItem(packed, player, again, gbIsHellfire);
+		checked++;
+		return N64SameItem(item, again);
+	};
+	for (const Item &item : player.InvBody)
+		if (!check(item)) {
+			LogInfo("heroitems: hace falta (objeto del cuerpo distinto al recrearlo)");
+			return false;
+		}
+	for (const Item &item : player.InvList)
+		if (!check(item)) {
+			LogInfo("heroitems: hace falta (objeto del inventario distinto al recrearlo)");
+			return false;
+		}
+	for (const Item &item : player.SpdList)
+		if (!check(item)) {
+			LogInfo("heroitems: hace falta (objeto del cinturon distinto al recrearlo)");
+			return false;
+		}
+	LogInfo("heroitems: no hace falta ({} objetos iguales al recrearlos)", checked);
+	return true;
+}
+#endif
 
 void SaveHeroItems(SaveWriter &saveWriter, Player &player)
 {
@@ -2972,6 +3060,8 @@ void SaveGameData(SaveWriter &saveWriter)
 }
 
 extern "C" void n64_rumble_stop(void);
+extern "C" void n64_mpk_sync(void);
+extern "C" int n64_mpk_mode(void);
 void SaveGame()
 {
 	gbValidSaveFile = true;
@@ -2984,6 +3074,9 @@ void SaveGame()
 	N64_PASO("guardar: alijo");
 	sfile_write_stash();
 	N64_PASO("guardar: fin");
+#ifdef __N64__
+	n64_mpk_sync(); // Lite prueba AH: la partida tambien va al Memory Pak (comprimida)
+#endif
 }
 
 void SaveLevel(SaveWriter &saveWriter)

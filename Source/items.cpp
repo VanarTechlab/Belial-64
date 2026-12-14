@@ -94,6 +94,9 @@
 
 namespace devilution {
 #ifdef __N64__
+extern bool N64SolidHalfRect; // primitive_render.cpp
+#endif
+#ifdef __N64__
 bool N64PanelsOnly(); // scrollrt.cpp, v0.9.6: sin panel de abajo la descripcion va en la caja flotante
 #endif
 
@@ -1752,20 +1755,36 @@ Point DrawUniqueInfoWindow(const Surface &out)
 		panelX = GetLeftPanel().position.x + SidePanelSize.width + 27;
 		panelY = GetLeftPanel().position.y + 28;
 	} else {
-		ClxDraw(out, GetPanelPosition(UiPanels::Inventory, { 24 - SidePanelSize.width, 327 }), (*pSTextBoxCels)[0]);
-		panelX = GetRightPanel().position.x - SidePanelSize.width + 27;
+#ifdef __N64__
+		const int n64Dx = invflag ? SidePanelSize.width : 0; // Lite prueba K: encima del inventario
+#else
+		const int n64Dx = 0;
+#endif
+		ClxDraw(out, GetPanelPosition(UiPanels::Inventory, { 24 - SidePanelSize.width + n64Dx, 327 }), (*pSTextBoxCels)[0]);
+		panelX = GetRightPanel().position.x - SidePanelSize.width + n64Dx + 27;
 		panelY = GetRightPanel().position.y + 28;
 	}
 
-	const Point rightInfoPos = GetRightPanel().position - Displacement { SidePanelSize.width, 0 };
-	const Point leftInfoPos = GetLeftPanel().position + Displacement { SidePanelSize.width, 0 };
+	Point rightInfoPos = GetRightPanel().position - Displacement { SidePanelSize.width, 0 };
+	Point leftInfoPos = GetLeftPanel().position + Displacement { SidePanelSize.width, 0 };
 
 	const bool isInfoOverlapping = IsLeftPanelOpen() && IsRightPanelOpen() && GetLeftPanel().contains(rightInfoPos);
-	const int fadeLevel = isInfoOverlapping ? 3 : 1;
+	int fadeLevel = isInfoOverlapping ? 3 : 1;
+#ifdef __N64__
+	// Lite prueba K (pedido de Vanar): con el inventario abierto, el cuadro de los unicos va ENCIMA del
+	// inventario (no a su lado) y con fondo negro opaco, como la descripcion de los objetos
+	if (!isInStash && invflag)
+		rightInfoPos = GetRightPanel().position;
+	N64SolidHalfRect = true;
+	fadeLevel = 1;
+#endif
 
 	for (int i = 0; i < fadeLevel; ++i) {
 		DrawHalfTransparentRectTo(out, panelX, panelY, 265, 297);
 	}
+#ifdef __N64__
+	N64SolidHalfRect = false;
+#endif
 
 	return isInStash ? leftInfoPos : rightInfoPos;
 }

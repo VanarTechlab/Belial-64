@@ -332,6 +332,7 @@ void N64CinematicsMenu()
 		{ "diabvic2", N_("Victory (Warrior)") },
 		{ "diabvic3", N_("Victory (Rogue)") },
 		{ "diabvic1", N_("Victory (Sorcerer)") },
+		{ "carnicero", N_("The Butcher") }, // CI3: la escena de la guarida del Carnicero
 		{ "diabend", N_("Ending") },
 		{ "loopdend", N_("Credits") },
 	};

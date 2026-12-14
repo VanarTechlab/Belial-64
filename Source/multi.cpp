@@ -518,7 +518,11 @@ void UnregisterNetEventHandlers()
 
 bool InitSingle(GameData *gameData)
 {
+#ifdef __N64__
+	Players.resize(N64Want2P ? 2 : 1); // MJ2: hueco para el jugador 2 local solo en "Multi Player"
+#else
 	Players.resize(1);
+#endif
 
 	if (!SNetInitializeProvider(SELCONN_LOOPBACK, gameData)) {
 		return false;
@@ -537,6 +541,9 @@ bool InitSingle(GameData *gameData)
 	gbIsMultiplayer = false;
 
 	pfile_read_player_from_save(gSaveNumber, *MyPlayer);
+#ifdef __N64__
+	N64Local2PInit();
+#endif
 
 	return true;
 }

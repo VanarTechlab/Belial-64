@@ -207,7 +207,14 @@ enum class MissileGraphicsFlags : uint8_t {
 };
 
 struct MissileFileData {
+#ifdef __N64__
+	// Lite prueba AC: en la N64 'sprites' es una vista; los fotogramas suelen estar en la ROM (cabeceras en
+	// una zona fija de la RAM) y solo si eso falla se cargan en la RAM, en 'ownedSprites'.
+	OptionalClxSpriteListOrSheet sprites;
+	OptionalOwnedClxSpriteListOrSheet ownedSprites;
+#else
 	OptionalOwnedClxSpriteListOrSheet sprites;
+#endif
 	uint16_t animWidth;
 	int8_t animWidth2;
 	std::string name;
@@ -224,6 +231,9 @@ struct MissileFileData {
 	void FreeGFX()
 	{
 		sprites = std::nullopt;
+#ifdef __N64__
+		ownedSprites = std::nullopt;
+#endif
 	}
 
 	/**

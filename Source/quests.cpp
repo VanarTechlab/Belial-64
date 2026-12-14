@@ -29,6 +29,7 @@
 #include "diablo_msg.hpp" /* NDS-BOSQUE4 */
 #include "menu.h" /* NDS-SUCUBOS */
 #include "player.h"
+#include "objects.h"
 #include "levels/tile_properties.hpp"
 #include "utils/paths.h"
 #include "utils/str_cat.hpp"
@@ -624,12 +625,21 @@ void ResyncMPQuests()
 	}
 }
 
+#ifdef __N64__
+extern "C" int n64_mpk_mode(void);
+#endif
+
 void ResyncQuests()
 {
 	if (gbIsSpawn)
 		return;
 
 	LoadingMapObjects = true;
+
+#ifdef __N64__
+	if (n64_mpk_mode() && !setlevel)
+		N64ResyncQuestObjects();
+#endif
 
 	if (Quests[Q_LTBANNER].IsAvailable()) {
 		Monster *snotSpill = FindUniqueMonster(UniqueMonsterType::SnotSpill);

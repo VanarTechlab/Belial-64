@@ -4409,7 +4409,7 @@ _item_indexes ItemMiscIdIdx(item_misc_id imiscid)
 
 void OperateObject(Player &player, Object &object)
 {
-	const bool sendmsg = &player == MyPlayer;
+	const bool sendmsg = N64_OWNED(player); // MJ6: el jugador 2 local abre puertas y cofres como el 1
 
 	switch (object._otype) {
 	case OBJ_L1LDOOR:
@@ -4762,6 +4762,44 @@ void SyncBreakObj(const Player &player, Object &object)
 		BreakCrux(object, false);
 	}
 }
+
+#ifdef __N64__
+// Lite (Memory Pak / cartucho): los pisos visitados se generan de nuevo al entrar, asi que los libros de mision que
+// abren paredes vuelven a estar cerrados. Con el Libro Mitico (Camara de los Huesos, piso 6) el jugador quedaba
+// encerrado junto a la escalera al volver de la camara. Se vuelve a abrir todo segun lo que dice cada mision.
+void N64ResyncQuestObjects()
+{
+	for (int i = 0; i < ActiveObjectCount; i++) {
+		Object &object = Objects[ActiveObjects[i]];
+		bool used = false;
+		switch (object._otype) {
+		case OBJ_BOOK2R:
+			used = Quests[Q_SCHAMB]._qactive == QUEST_ACTIVE || Quests[Q_SCHAMB]._qactive == QUEST_DONE;
+			break;
+		case OBJ_BLINDBOOK:
+			used = Quests[Q_BLIND]._qvar1 != 0;
+			break;
+		case OBJ_STEELTOME:
+			used = Quests[Q_WARLORD]._qvar1 != QS_WARLORD_INIT;
+			break;
+		case OBJ_PEDESTAL:
+			if (Quests[Q_BLOOD]._qactive == QUEST_DONE && object._oVar6 < 3) {
+				object._oAnimFrame += 3 - object._oVar6;
+				object._oVar6 = 3;
+				SyncPedestal(object);
+				object.selectionRegion = SelectionRegion::None;
+			}
+			continue;
+		default:
+			continue;
+		}
+		if (used && object._oAnimFrame != object._oVar6) {
+			object._oAnimFrame = object._oVar6;
+			SyncQSTLever(object);
+		}
+	}
+}
+#endif
 
 void SyncObjectAnim(Object &object)
 {

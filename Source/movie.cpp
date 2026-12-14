@@ -30,6 +30,9 @@
 #include "utils/display.h"
 #include "utils/sdl_compat.h"
 
+#ifdef __N64__
+#include "n64_lite.h"
+#endif
 namespace devilution {
 
 /** Should the movie continue playing. */
@@ -56,7 +59,11 @@ void play_movie(const char *pszMovie, bool userCanClose)
 		const size_t dot = name.find_last_of('.');
 		if (dot != std::string_view::npos)
 			name = name.substr(0, dot);
+#if N64_LITE
+		std::string path = "rom:/n64/cine/"; // Belial 64 Lite: dentro de la ROM
+#else
 		std::string path = "sd:/devilutionx/n64/cine/";
+#endif
 		for (const char c : name)
 			path += static_cast<char>((c >= 'A' && c <= 'Z') ? c + 32 : c);
 		path += ".m1v";

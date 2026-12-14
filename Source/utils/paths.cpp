@@ -30,6 +30,9 @@
 #include "utils/sdl2_to_1_2_backports.h"
 #endif
 
+#ifdef __N64__
+#include "n64_lite.h"
+#endif
 namespace devilution {
 
 namespace paths {
@@ -151,7 +154,11 @@ const std::string &AssetsPath()
 #elif defined(NXDK)
 		assetsPath.emplace("D:\\assets\\");
 #elif defined(__N64__)
+#if N64_LITE
+		assetsPath.emplace("lite:/assets/"); // Belial 64 Lite: dentro de la ROM
+#else
 		assetsPath.emplace("sd:/devilutionx/assets/");
+#endif
 #elif defined(__3DS__) || defined(__SWITCH__)
 		assetsPath.emplace("romfs:/assets/");
 #elif defined(__APPLE__) && (defined(USE_SDL1) || defined(USE_SDL3))

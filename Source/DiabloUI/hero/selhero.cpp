@@ -59,6 +59,13 @@ const char *title = "";
 _selhero_selections selhero_result;
 bool selhero_navigateYesNo;
 bool selhero_isSavegame;
+#ifdef __N64__
+bool selhero_n64Player2 = false; // MJ2: eligiendo el heroe del jugador 2
+extern "C" int n64_save_has_flash(void);              // MJ21
+extern "C" int n64_save_has_cpak(void);               // MJ21
+extern "C" int n64_save_store(void);                  // MJ21
+extern "C" int n64_save_copy_hero(int num, int *out); // MJ21
+#endif
 
 std::vector<std::unique_ptr<UiItemBase>> vecSelHeroDialog;
 std::vector<std::unique_ptr<UiListItem>> vecSelHeroDlgItems;
@@ -210,19 +217,50 @@ void SelheroListSelect(size_t value)
 		selhero_heroInfo.saveNumber = pfile_ui_get_first_unused_save_num();
 		SelheroSetStats();
 		title = selhero_isMultiPlayer ? _("New Multi Player Hero").data() : _("New Single Player Hero").data();
+#ifdef __N64__
+		if (selhero_n64Player2)
+			title = _("Player 2").data();
+#endif
 		selhero_isSavegame = false;
 		return;
 	}
 
+#ifdef __N64__
+	if (selhero_n64Player2) {
+		// MJ2: el jugador 2 solo elige heroe (la partida es la del jugador 1)
+		UiInitList_clear();
+		selhero_endMenu = true;
+		selhero_result = SELHERO_CONTINUE;
+		return;
+	}
+#endif
+#ifdef __N64__
+	// MJ21: con cartucho (FlashRAM) y Controller Pak, el heroe se puede copiar al otro sitio
+	const bool n64CanCopy = !selhero_isMultiPlayer && n64_save_has_flash() && n64_save_has_cpak();
+	if (selhero_heroInfo.hassaved || n64CanCopy) {
+#else
 	if (selhero_heroInfo.hassaved) {
+#endif
 		vecSelDlgItems.clear();
 
 		const SDL_Rect rect1 = { (Sint16)(uiPosition.x + 242), (Sint16)(uiPosition.y + 211), 365, 33 };
 		vecSelDlgItems.push_back(std::make_unique<UiArtText>(_("Save File Exists").data(), rect1, UiFlags::AlignCenter | UiFlags::FontSize30 | UiFlags::ColorUiSilver, 3));
 
 		vecSelHeroDlgItems.clear();
+#ifdef __N64__
+		if (selhero_heroInfo.hassaved)
+			vecSelHeroDlgItems.push_back(std::make_unique<UiListItem>(_("Load Game"), 0));
+		vecSelHeroDlgItems.push_back(std::make_unique<UiListItem>(_("New Game"), 1));
+		if (n64CanCopy) {
+			const bool es = GetLanguageCode().substr(0, 2) == "es";
+			const bool cart = n64_save_store() == 1;
+			vecSelHeroDlgItems.push_back(std::make_unique<UiListItem>(
+			    std::string_view(es ? (cart ? "Copiar al Memory Pak" : "Copiar al cartucho") : (cart ? "Copy to Controller Pak" : "Copy to cartridge")), 2));
+		}
+#else
 		vecSelHeroDlgItems.push_back(std::make_unique<UiListItem>(_("Load Game"), 0));
 		vecSelHeroDlgItems.push_back(std::make_unique<UiListItem>(_("New Game"), 1));
+#endif
 		vecSelDlgItems.push_back(std::make_unique<UiList>(vecSelHeroDlgItems, vecSelHeroDlgItems.size(), uiPosition.x + 265, (uiPosition.y + 285), 320, 33, UiFlags::AlignCenter | UiFlags::FontSize24 | UiFlags::ColorUiGold));
 
 		const SDL_Rect rect2 = { (Sint16)(uiPosition.x + 279), (Sint16)(uiPosition.y + 427), 140, 35 };
@@ -364,6 +402,28 @@ void SelheroLoadSelect(size_t value)
 {
 	UiInitList_clear();
 	selhero_endMenu = true;
+#ifdef __N64__
+	if (vecSelHeroDlgItems[value]->m_value == 2) {
+		// MJ21: copiar el heroe al otro sitio (cartucho <-> Controller Pak)
+		const bool es = GetLanguageCode().substr(0, 2) == "es";
+		const bool toCart = n64_save_store() != 1;
+		int num = 0;
+		const int r = n64_save_copy_hero(static_cast<int>(selhero_heroInfo.saveNumber), &num);
+		std::string msg;
+		if (r == 1)
+			msg = es ? (toCart ? "Heroe copiado al cartucho." : "Heroe copiado al Memory Pak.") : (toCart ? "Hero copied to the cartridge." : "Hero copied to the Controller Pak.");
+		else if (r == -1)
+			msg = es ? (toCart ? "No hay espacio en el cartucho." : "No hay espacio en el Memory Pak.") : (toCart ? "Not enough space on the cartridge." : "Not enough space on the Controller Pak.");
+		else if (r == 0)
+			msg = es ? "No hay Memory Pak en el mando 1." : "No Controller Pak in controller 1.";
+		else
+			msg = es ? "No se pudo copiar." : "Could not copy the hero.";
+		UiSelOkDialog(nullptr, msg.c_str(), false);
+		selhero_endMenu = false;
+		selhero_List_Init();
+		return;
+	}
+#endif
 	if (vecSelHeroDlgItems[value]->m_value == 0) {
 		selhero_result = SELHERO_CONTINUE;
 		return;
@@ -582,6 +642,10 @@ void selhero_List_Init()
 	} else {
 		title = _("Single Player Characters").data();
 	}
+#ifdef __N64__
+	if (selhero_n64Player2)
+		title = _("Player 2").data();
+#endif
 }
 
 static void UiSelHeroDialog(
@@ -669,5 +733,23 @@ void UiSelHeroMultDialog(
 	selhero_isMultiPlayer = true;
 	UiSelHeroDialog(fninfo, fncreate, fnstats, fnremove, dlgresult, saveNumber);
 }
+
+#ifdef __N64__
+void UiSelHeroN64Player2Dialog(
+    bool (*fninfo)(bool (*fninfofunc)(_uiheroinfo *)),
+    bool (*fncreate)(_uiheroinfo *),
+    bool (*fnremove)(_uiheroinfo *),
+    void (*fnstats)(HeroClass, _uidefaultstats *),
+    _selhero_selections *dlgresult,
+    uint32_t *saveNumber)
+{
+	// heroes de un jugador (gbIsMultiplayer sigue en false), sin "cargar partida" ni dificultad
+	selhero_isMultiPlayer = true;
+	selhero_n64Player2 = true;
+	UiSelHeroDialog(fninfo, fncreate, fnstats, fnremove, dlgresult, saveNumber);
+	selhero_n64Player2 = false;
+	selhero_isMultiPlayer = false;
+}
+#endif
 
 } // namespace devilution

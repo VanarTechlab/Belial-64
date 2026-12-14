@@ -189,7 +189,25 @@ static int FindPathImpl(tl::function_ref<bool(Point, Point)> canStep, tl::functi
 int FindPath(tl::function_ref<bool(Point, Point)> canStep, tl::function_ref<bool(Point)> posOk, Point startPosition, Point destinationPosition, int8_t *path, size_t maxPathLength)
 {
 	const unsigned t0 = n64_us();
+	// Lite prueba AB: MEDIDO (prueba AA) tirones de 300-660 ms en combate = busquedas de camino del jugador
+	// (hasta 100 pasos) que fallan porque el destino esta rodeado de monstruos; se repiten cada tic.
+	// Si la misma busqueda (mismo origen, destino y largo) fallo hace menos de 400 ms, se da por fallida otra vez.
+	static Point failStart { -1, -1 }, failDest { -1, -1 };
+	static size_t failLen;
+	static unsigned failAt;
+	if (startPosition == failStart && destinationPosition == failDest && maxPathLength == failLen && t0 - failAt < 400000) {
+		n64_prof_add(15, 1);
+		return 0;
+	}
 	const int r = FindPathImpl(canStep, posOk, startPosition, destinationPosition, path, maxPathLength);
+	if (r == 0) {
+		failStart = startPosition;
+		failDest = destinationPosition;
+		failLen = maxPathLength;
+		failAt = n64_us();
+	} else if (startPosition == failStart && destinationPosition == failDest) {
+		failStart = { -1, -1 };
+	}
 	n64_prof_add(14, n64_us() - t0);
 	n64_prof_add(15, 1);
 	return r;
@@ -238,7 +256,15 @@ int FindPath(tl::function_ref<bool(Point, Point)> canStep, tl::function_ref<bool
 		return a.position.y > b.position.y;
 	};
 
+#ifdef __N64__
+	// Lite prueba AB: como mucho 600 nodos por busqueda (antes hasta ~3000 al fallar: cientos de ms en la N64).
+	// Un camino normal por sala abierta usa muchos menos; solo se cortan rodeos enormes o destinos imposibles.
+	unsigned n64Budget = 600;
+#endif
 	while (!frontier.empty()) {
+#ifdef __N64__
+		if (n64Budget-- == 0) return 0;
+#endif
 		const FrontierNode cur = frontier.front(); // argmin(node.f) for node in openSet
 
 		if (cur.position == destinationPosition) {

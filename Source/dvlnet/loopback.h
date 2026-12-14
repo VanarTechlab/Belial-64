@@ -10,7 +10,7 @@ namespace devilution::net {
 
 class loopback : public abstract_net {
 private:
-	std::queue<buffer_t> message_queue;
+	std::queue<std::pair<uint8_t, buffer_t>> message_queue; // MJ7: con quien lo mando (jugador 2 local)
 	buffer_t message_last;
 	uint8_t plr_single = 0;
 

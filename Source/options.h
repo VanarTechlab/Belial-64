@@ -663,6 +663,10 @@ struct GameplayOptions : OptionCategoryBase {
 	 * Advanced option, not displayed in the UI.
 	 */
 	OptionEntryInt<int> skipLoadingScreenThresholdMs;
+#ifdef __N64__
+	/** @brief MJ21: guardar en la FlashRAM del cartucho (si no, en el Controller Pak) */
+	OptionEntryBoolean n64SaveCartridge;
+#endif
 };
 
 struct ControllerOptions : OptionCategoryBase {

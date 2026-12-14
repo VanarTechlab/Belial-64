@@ -69,8 +69,12 @@ std::string_view GetTranslation(TranslationRef ref)
 // los textos que se van usando (antes ~300 KiB con el archivo entero en la RAM).
 extern "C" uint32_t n64_lang_to_cart(const char *path);
 extern "C" void n64_lang_read(void *dst, uint32_t off, uint32_t len);
+// LM1 (B): indice ya hecho al armar la ROM (archivo es.lix del rompak); 0 si no esta
+extern "C" uint32_t n64_lang_idx_open(void);
+extern "C" void n64_lang_idx_read(void *dst, uint32_t off, uint32_t len);
+// MJ26: hash de 32 bits (12 bytes por texto en vez de 16; con ~2200 textos no hay choques que importen)
 struct N64LangEntry {
-	uint64_t hash;
+	uint32_t hash;
 	uint32_t off;
 	uint16_t len;
 	uint8_t form;
@@ -78,16 +82,61 @@ struct N64LangEntry {
 std::vector<N64LangEntry> n64Lang;
 std::vector<char *> n64LangCache;
 std::vector<char *> n64LangHeap;
-constexpr size_t N64LangArenaSize = 48 * 1024;
-std::unique_ptr<char[]> n64LangArena;
+// MJ26: los textos usados van a bloques de 8 KiB que se piden segun hacen falta (antes 48 KiB de golpe al elegir
+// el idioma, casi todo sin usar; con poca memoria en la mazmorra cada KiB cuenta)
+constexpr size_t N64LangArenaSize = 8 * 1024;
+std::vector<std::unique_ptr<char[]>> n64LangArenas;
+char *n64LangArena = nullptr;
 size_t n64LangArenaUsed = 0;
 bool n64LangOn = false;
-uint64_t N64Hash(std::string_view s)
+
+// LM1 (A): los textos largos (charlas de los aldeanos, libros, ayuda) no se guardan para siempre: quien los pide
+// los copia enseguida (LoadText, WordWrapString), asi que se leen del cartucho a uno de dos bufer que se turnan.
+constexpr uint16_t N64LangLongText = 256;
+constexpr size_t N64LangLongSlot = 1408; // el mas largo de es.gmo: 1353 bytes
+std::unique_ptr<char[]> n64LangLong;
+unsigned n64LangLongNext = 0;
+
+// LM1 (B): con el indice en la ROM, en la RAM solo quedan los cubos (que entradas empiezan en cada cubo) y una
+// tabla pequena con los textos ya pedidos (tambien los que no estan, para no ir al cartucho en cada cuadro).
+constexpr uint32_t N64LixMagic = 0x424C4958; // "BLIX"
+constexpr unsigned N64LixBucketBits = 9;
+struct N64LixHead {
+	uint32_t magic;
+	uint32_t version;
+	uint32_t gmoSize;
+	uint32_t gmoHash;
+	uint32_t entries;
+	uint32_t bucketBits;
+	uint32_t maxLen;
+	uint32_t reserved;
+};
+std::unique_ptr<uint16_t[]> n64LixBuckets;
+uint32_t n64LixEntriesOff = 0;
+bool n64LixOn = false;
+enum : uint8_t {
+	N64UsedEmpty = 0,
+	N64UsedText = 1,  // val = puntero al texto en la RAM
+	N64UsedMissing = 2,
+	N64UsedLong = 3, // val = posicion en es.gmo (se vuelve a leer cada vez)
+};
+struct N64UsedEntry {
+	uint32_t hash;
+	uintptr_t val;
+	uint16_t len;
+	uint8_t form;
+	uint8_t state;
+};
+std::unique_ptr<N64UsedEntry[]> n64Used;
+uint32_t n64UsedCap = 0;
+uint32_t n64UsedCount = 0;
+
+uint32_t N64Hash(std::string_view s)
 {
-	uint64_t h = 1469598103934665603ULL;
+	uint32_t h = 2166136261u;
 	for (const char c : s) {
 		h ^= static_cast<uint8_t>(c);
-		h *= 1099511628211ULL;
+		h *= 16777619u;
 	}
 	return h;
 }
@@ -97,38 +146,202 @@ void N64LangClear()
 		delete[] p;
 	n64LangHeap = {};
 	n64LangCache = {};
+	n64LangArenas.clear();
+	n64LangArenas.shrink_to_fit();
 	n64LangArena = nullptr;
 	n64LangArenaUsed = 0;
 	n64Lang = {};
+	n64LangLong = nullptr;
+	n64LangLongNext = 0;
+	n64LixBuckets = nullptr;
+	n64LixOn = false;
+	n64Used = nullptr;
+	n64UsedCap = 0;
+	n64UsedCount = 0;
 	n64LangOn = false;
 }
-bool N64Find(std::string_view key, unsigned form, std::string_view &out)
+// copia un texto de es.gmo a la RAM para siempre (bloques de 8 KiB)
+char *N64LangKeep(uint32_t off, uint16_t len)
 {
-	const uint64_t h = N64Hash(key);
-	auto it = std::lower_bound(n64Lang.begin(), n64Lang.end(), h, [](const N64LangEntry &e, uint64_t v) { return e.hash < v; });
+	// f2v75: los textos van a un bloque propio para no trocear la memoria con miles de trozos pequenos
+	char *p;
+	if (len + 1u <= N64LangArenaSize && (n64LangArena == nullptr || n64LangArenaUsed + len + 1 > N64LangArenaSize)) {
+		n64LangArenas.emplace_back(new (std::nothrow) char[N64LangArenaSize]);
+		n64LangArena = n64LangArenas.back().get();
+		n64LangArenaUsed = 0;
+	}
+	if (n64LangArena != nullptr && n64LangArenaUsed + len + 1 <= N64LangArenaSize) {
+		p = n64LangArena + n64LangArenaUsed;
+		n64LangArenaUsed += len + 1;
+	} else {
+		p = new char[len + 1];
+		n64LangHeap.push_back(p);
+	}
+	n64_lang_read(p, off, len);
+	p[len] = '\0';
+	return p;
+}
+// LM1 (A): texto largo a uno de los dos bufer que se turnan (si no cabe, se guarda como antes)
+std::string_view N64LangLongRead(uint32_t off, uint16_t len)
+{
+	if (len + 1u > N64LangLongSlot) {
+		return { N64LangKeep(off, len), len };
+	}
+	if (n64LangLong == nullptr) {
+		n64LangLong.reset(new (std::nothrow) char[2 * N64LangLongSlot]);
+		if (n64LangLong == nullptr)
+			return { N64LangKeep(off, len), len };
+	}
+	char *p = n64LangLong.get() + n64LangLongNext * N64LangLongSlot;
+	n64LangLongNext ^= 1;
+	n64_lang_read(p, off, len);
+	p[len] = '\0';
+	return { p, len };
+}
+bool N64FindOld(uint32_t h, unsigned form, std::string_view &out)
+{
+	auto it = std::lower_bound(n64Lang.begin(), n64Lang.end(), h, [](const N64LangEntry &e, uint32_t v) { return e.hash < v; });
 	for (; it != n64Lang.end() && it->hash == h; ++it) {
 		if (it->form != form)
 			continue;
-		const size_t idx = static_cast<size_t>(it - n64Lang.begin());
-		if (n64LangCache[idx] == nullptr) {
-			// f2v75: los textos van a un bloque propio (pedido una vez al cargar el idioma) para no
-			// trocear la memoria con miles de trozos pequenos
-			char *p;
-			if (n64LangArena != nullptr && n64LangArenaUsed + it->len + 1 <= N64LangArenaSize) {
-				p = n64LangArena.get() + n64LangArenaUsed;
-				n64LangArenaUsed += it->len + 1;
-			} else {
-				p = new char[it->len + 1];
-				n64LangHeap.push_back(p);
-			}
-			n64_lang_read(p, it->off, it->len);
-			p[it->len] = '\0';
-			n64LangCache[idx] = p;
+		if (it->len >= N64LangLongText) {
+			out = N64LangLongRead(it->off, it->len);
+			return true;
 		}
+		const size_t idx = static_cast<size_t>(it - n64Lang.begin());
+		if (n64LangCache[idx] == nullptr)
+			n64LangCache[idx] = N64LangKeep(it->off, it->len);
 		out = std::string_view(n64LangCache[idx], it->len);
 		return true;
 	}
 	return false;
+}
+N64UsedEntry *N64UsedSlot(N64UsedEntry *tbl, uint32_t cap, uint32_t h, uint8_t form)
+{
+	uint32_t i = (h ^ (form * 0x9E3779B9u)) & (cap - 1);
+	while (tbl[i].state != N64UsedEmpty && !(tbl[i].hash == h && tbl[i].form == form))
+		i = (i + 1) & (cap - 1);
+	return &tbl[i];
+}
+// busca en el indice de la ROM: lee solo las entradas del cubo de este hash
+bool N64LixLookup(uint32_t h, unsigned form, uint32_t &off, uint16_t &len)
+{
+	const uint32_t b = h >> (32 - N64LixBucketBits);
+	const uint32_t first = n64LixBuckets[b];
+	const uint32_t last = n64LixBuckets[b + 1];
+	uint8_t buf[12 * 16];
+	for (uint32_t i = first; i < last;) {
+		const uint32_t n = std::min<uint32_t>(last - i, 16);
+		n64_lang_idx_read(buf, n64LixEntriesOff + i * 12, n * 12);
+		for (uint32_t k = 0; k < n; k++) {
+			const uint8_t *e = buf + k * 12;
+			const uint32_t eh = (uint32_t(e[0]) << 24) | (uint32_t(e[1]) << 16) | (uint32_t(e[2]) << 8) | e[3];
+			if (eh == h && e[10] == form) {
+				off = (uint32_t(e[4]) << 24) | (uint32_t(e[5]) << 16) | (uint32_t(e[6]) << 8) | e[7];
+				len = static_cast<uint16_t>((e[8] << 8) | e[9]);
+				return true;
+			}
+		}
+		i += n;
+	}
+	return false;
+}
+bool N64FindLix(uint32_t h, unsigned form, std::string_view &out)
+{
+	if (n64UsedCount + 1 > n64UsedCap * 3 / 4) {
+		// la tabla crece al doble (empieza en 256 entradas = 3 KiB)
+		const uint32_t cap = n64UsedCap ? n64UsedCap * 2 : 256;
+		std::unique_ptr<N64UsedEntry[]> tbl(new (std::nothrow) N64UsedEntry[cap]());
+		if (tbl != nullptr) {
+			for (uint32_t i = 0; i < n64UsedCap; i++)
+				if (n64Used[i].state != N64UsedEmpty)
+					*N64UsedSlot(tbl.get(), cap, n64Used[i].hash, n64Used[i].form) = n64Used[i];
+			n64Used = std::move(tbl);
+			n64UsedCap = cap;
+		} else if (n64UsedCount + 1 >= n64UsedCap) {
+			// sin memoria y sin sitio: se busca sin recordar
+			uint32_t off;
+			uint16_t len;
+			if (!N64LixLookup(h, form, off, len))
+				return false;
+			out = N64LangLongRead(off, len); // (no se guarda; se turna con los textos largos)
+			return true;
+		}
+	}
+	N64UsedEntry *e = N64UsedSlot(n64Used.get(), n64UsedCap, h, static_cast<uint8_t>(form));
+	if (e->state == N64UsedEmpty) {
+		uint32_t off = 0;
+		uint16_t len = 0;
+		e->hash = h;
+		e->form = static_cast<uint8_t>(form);
+		if (!N64LixLookup(h, form, off, len)) {
+			e->state = N64UsedMissing;
+		} else if (len >= N64LangLongText) {
+			e->state = N64UsedLong;
+			e->val = off;
+			e->len = len;
+		} else {
+			e->state = N64UsedText;
+			e->val = reinterpret_cast<uintptr_t>(N64LangKeep(off, len));
+			e->len = len;
+		}
+		n64UsedCount++;
+	}
+	switch (e->state) {
+	case N64UsedText:
+		out = std::string_view(reinterpret_cast<const char *>(e->val), e->len);
+		return true;
+	case N64UsedLong:
+		out = N64LangLongRead(static_cast<uint32_t>(e->val), e->len);
+		return true;
+	default:
+		return false;
+	}
+}
+bool N64Find(std::string_view key, unsigned form, std::string_view &out)
+{
+	const uint32_t h = N64Hash(key);
+	return n64LixOn ? N64FindLix(h, form, out) : N64FindOld(h, form, out);
+}
+// LM1 (B): usar el indice de la ROM si es de este mismo es.gmo
+bool N64LixInit(uint32_t gmoSize)
+{
+	const uint32_t lixSize = n64_lang_idx_open();
+	if (lixSize < sizeof(N64LixHead))
+		return false;
+	N64LixHead hd;
+	n64_lang_idx_read(&hd, 0, sizeof(hd)); // la N64 es big endian como el archivo
+	if (hd.magic != N64LixMagic || hd.version != 1 || hd.bucketBits != N64LixBucketBits || hd.gmoSize != gmoSize) {
+		LogInfo("Idioma: indice de la ROM no vale (magic {:x}, gmo {} / {})", hd.magic, hd.gmoSize, gmoSize);
+		return false;
+	}
+	const uint32_t nb = (1u << N64LixBucketBits) + 1;
+	if (sizeof(hd) + nb * 2 + hd.entries * 12 > lixSize)
+		return false;
+	// el hash de todo es.gmo (FNV-1a), para no usar un indice de otro archivo
+	{
+		uint32_t g = 2166136261u;
+		uint8_t buf[2048];
+		for (uint32_t pos = 0; pos < gmoSize; pos += sizeof(buf)) {
+			const uint32_t n = std::min<uint32_t>(sizeof(buf), gmoSize - pos);
+			n64_lang_read(buf, pos, n);
+			for (uint32_t i = 0; i < n; i++) {
+				g ^= buf[i];
+				g *= 16777619u;
+			}
+		}
+		if (g != hd.gmoHash) {
+			LogInfo("Idioma: indice de la ROM es de otro es.gmo ({:x} / {:x})", hd.gmoHash, g);
+			return false;
+		}
+	}
+	n64LixBuckets.reset(new (std::nothrow) uint16_t[nb]);
+	if (n64LixBuckets == nullptr)
+		return false;
+	n64_lang_idx_read(n64LixBuckets.get(), sizeof(hd), nb * 2);
+	n64LixEntriesOff = sizeof(hd) + ((nb * 2 + 15u) & ~15u);
+	n64LixOn = true;
+	return true;
 }
 #endif
 
@@ -400,12 +613,36 @@ std::string_view LanguagePluralTranslate(const char *singular, std::string_view 
 	return GetTranslation(it->second);
 }
 
+#ifdef __N64__
+namespace {
+// MJ25: textos de Belial 64 que no estan en es.gmo (rehacerlo cambiaria el disco grande de la ROM)
+std::string_view N64ExtraEs(std::string_view key)
+{
+	static const char *const tbl[][2] = {
+		{ "Player 2", "Jugador 2" },
+		{ "Player 2 must choose a different hero.", "El jugador 2 debe elegir otro h\xC3\xA9roe." },
+		{ "Save Type", "Tipo de guardado" },
+		{ "Save to cartridge", "Guardar en el cartucho" },
+		{ "On: games are saved on the cartridge (needs FlashRAM or SRAM). Off: on the Controller Pak in controller 1. Heroes can be copied from one to the other in the hero selection.",
+		    "S\xC3\xAD: las partidas se guardan en el cartucho (necesita FlashRAM o SRAM). No: en el Memory Pak del mando 1. Los h\xC3\xA9roes se pueden copiar de uno a otro al elegir h\xC3\xA9roe." },
+	};
+	for (const auto &e : tbl)
+		if (key == e[0])
+			return e[1];
+	return {};
+}
+} // namespace
+#endif
+
 std::string_view LanguageTranslate(const char *key)
 {
 #ifdef __N64__
 	if (n64LangOn) {
 		std::string_view r;
-		return N64Find(key, 0, r) ? r : std::string_view(key);
+		if (N64Find(key, 0, r))
+			return r;
+		const std::string_view extra = N64ExtraEs(key);
+		return extra.empty() ? std::string_view(key) : extra;
 	}
 #endif
 	auto it = translation[0].find(key);
@@ -499,6 +736,11 @@ void LanguageInitialize()
 			translation.resize(PluralForms);
 			for (unsigned i = 0; i < PluralForms; i++)
 				translation[i] = {};
+			if (N64LixInit(size)) {
+				n64LangOn = true;
+				LogInfo("Idioma: {} en el cartucho con el indice de la ROM ({} KiB en la RAM), {} ms", lang, ((1u << N64LixBucketBits) + 1) * 2 / 1024, SDL_GetTicks() - t0);
+				return;
+			}
 			n64Lang.reserve(head.nbMappings + 64);
 			std::string key;
 			std::string value;
@@ -508,7 +750,7 @@ void LanguageInitialize()
 				key.assign(src[i].length, '\0');
 				n64_lang_read(key.data(), src[i].offset, src[i].length);
 				const size_t keyEnd = key.find('\0'); // la forma plural de la clave no cuenta
-				const uint64_t h = N64Hash(std::string_view(key).substr(0, keyEnd));
+				const uint32_t h = N64Hash(std::string_view(key).substr(0, keyEnd));
 				value.assign(dst[i].length, '\0');
 				n64_lang_read(value.data(), dst[i].offset, dst[i].length);
 				size_t pos = 0;
@@ -525,7 +767,6 @@ void LanguageInitialize()
 			std::sort(n64Lang.begin(), n64Lang.end(), [](const N64LangEntry &a, const N64LangEntry &b) { return a.hash != b.hash ? a.hash < b.hash : a.form < b.form; });
 			n64Lang.shrink_to_fit();
 			n64LangCache.assign(n64Lang.size(), nullptr);
-			n64LangArena.reset(new char[N64LangArenaSize]);
 			n64LangOn = true;
 			LogInfo("Idioma: {} en el cartucho, {} textos, indice {} KiB, {} ms", lang, n64Lang.size(), n64Lang.size() * (sizeof(N64LangEntry) + sizeof(char *)) / 1024, SDL_GetTicks() - t0);
 			return;

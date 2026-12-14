@@ -168,6 +168,22 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineOpaque<LightType::PerPixel>(u
 #endif
 }
 
+#ifdef __N64__
+// v1.0 FPS (MEDIDO, ROM de medicion): las paredes transparentes ("con mascara") salian a ~27 ciclos por pixel frente a
+// ~8 de las macizas: cada pixel mezcla con la tabla paletteTransparencyLookup de 64 KiB, que no cabe en la cache de 8 KiB
+// de la N64. Como el Diablo original, se tramean en damero: se dibuja 1 pixel de cada 2 (sin leer la pantalla ni la tabla).
+// La fase del damero sale de la posicion en la pantalla (base y paso los pone RenderTileFrame).
+const uint8_t *N64DitherBase = nullptr;
+unsigned N64DitherPitch = 1;
+DVL_ALWAYS_INLINE unsigned N64DitherStart(const uint8_t *dst)
+{
+	const unsigned off = static_cast<unsigned>(dst - N64DitherBase);
+	const unsigned row = off / N64DitherPitch;
+	const unsigned x = off - row * N64DitherPitch;
+	return (x + row) & 1U;
+}
+#endif
+
 #ifndef DEBUG_RENDER_COLOR
 template <LightType Light>
 DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineTransparent(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, uint_fast8_t n, const uint8_t *DVL_RESTRICT tbl, const Lightmap *lightmap);
@@ -175,19 +191,34 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineTransparent(uint8_t *DVL_REST
 template <>
 DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineTransparent<LightType::FullyDark>(uint8_t *DVL_RESTRICT dst, [[maybe_unused]] const uint8_t *DVL_RESTRICT src, uint_fast8_t n, [[maybe_unused]] const uint8_t *DVL_RESTRICT tbl, [[maybe_unused]] const Lightmap *lightmap)
 {
+#ifdef __N64__
+	for (unsigned i = N64DitherStart(dst); i < n; i += 2)
+		dst[i] = 0;
+#else
 	BlitFillBlended(dst, n, 0);
+#endif
 }
 
 template <>
 DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineTransparent<LightType::FullyLit>(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, uint_fast8_t n, [[maybe_unused]] const uint8_t *DVL_RESTRICT tbl, [[maybe_unused]] const Lightmap *lightmap)
 {
+#ifdef __N64__
+	for (unsigned i = N64DitherStart(dst); i < n; i += 2)
+		dst[i] = src[i];
+#else
 	BlitPixelsBlended(dst, src, n);
+#endif
 }
 
 template <>
 DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineTransparent<LightType::PartiallyLit>(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, uint_fast8_t n, const uint8_t *DVL_RESTRICT tbl, [[maybe_unused]] const Lightmap *lightmap)
 {
+#ifdef __N64__
+	for (unsigned i = N64DitherStart(dst); i < n; i += 2)
+		dst[i] = tbl[src[i]];
+#else
 	BlitPixelsBlendedWithMap(dst, src, n, tbl);
+#endif
 }
 
 template <>
@@ -1061,6 +1092,10 @@ DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &light
 #endif
 	const Clip clip = CalculateClip(position.x, position.y, DunFrameWidth, height, out);
 	if (clip.width <= 0 || clip.height <= 0) return;
+#ifdef __N64__
+	N64DitherBase = out.at(0, 0);
+	N64DitherPitch = out.pitch();
+#endif
 
 	uint8_t *dst = out.at(static_cast<int>(position.x + clip.left), static_cast<int>(position.y - clip.bottom));
 	const uint16_t dstPitch = out.pitch();

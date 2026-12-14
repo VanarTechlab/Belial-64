@@ -51,7 +51,7 @@ void MainmenuEsc()
 void MainmenuLoad(const char *name)
 {
 	vecMenuItems.push_back(std::make_unique<UiListItem>(_("Single Player"), MAINMENU_SINGLE_PLAYER));
-#ifndef __N64__ // N64: sin multijugador
+#if 1 // MJ2: en la N64 "Multi Player" = dos jugadores en la misma consola
 	vecMenuItems.push_back(std::make_unique<UiListItem>(_("Multi Player"), MAINMENU_MULTIPLAYER));
 #endif
 	vecMenuItems.push_back(std::make_unique<UiListItem>(_("Settings"), MAINMENU_SETTINGS));
@@ -85,9 +85,12 @@ void MainmenuLoad(const char *name)
 
 #ifdef __N64__
 	{
-		// f2v71: autor del port
-		const SDL_Rect rectAuthor = { (Sint16)(uiPosition.x), (Sint16)(uiPosition.y + 412), 640, 30 };
-		vecMainMenuDialog.push_back(std::make_unique<UiArtText>(_("By Vanar").data(), rectAuthor, UiFlags::FontSize24 | UiFlags::ColorUiSilver | UiFlags::AlignCenter));
+		// f2v71: autor del port. MJ8 (Vanar): justo debajo del logo (con "Multi Player" el menu lo tapaba abajo);
+		// el texto en espanol va aqui para no rehacer es.gmo del disco de datos
+		const SDL_Rect rectAuthor = { (Sint16)(uiPosition.x), (Sint16)(uiPosition.y + 152), 640, 30 };
+		// v1.0 (Vanar): version de lanzamiento
+		const char *author = GetLanguageCode().substr(0, 2) == "es" ? "Belial 64 v1.0 - Port N64 por Vanar" : "Belial 64 v1.0 - N64 Port By Vanar";
+		vecMainMenuDialog.push_back(std::make_unique<UiArtText>(author, rectAuthor, UiFlags::FontSize24 | UiFlags::ColorUiSilver | UiFlags::AlignCenter));
 	}
 #endif
 	const SDL_Rect rect2 = { 17, (Sint16)(gnScreenHeight - 36), 605, 21 };

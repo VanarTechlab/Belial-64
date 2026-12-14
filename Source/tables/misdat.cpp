@@ -28,6 +28,9 @@
 #include "utils/file_name_generator.hpp"
 #include "utils/status_macros.hpp"
 #include "utils/str_cat.hpp"
+#ifdef __N64__
+#include "n64_town_gfx.hpp"
+#endif
 
 #ifdef UNPACKED_MPQS
 #include "engine/load_clx.hpp"
@@ -418,7 +421,17 @@ std::expected<void, std::string> MissileFileData::LoadGFX()
 #ifdef UNPACKED_MPQS
 	char path[MaxMpqPathSize];
 	*BufCopy(path, "missiles\\", name, ".clx") = '\0';
+#ifdef __N64__
+	// Lite prueba AC: MEDIDO (prueba AB) cada misil nuevo pedia de golpe hasta 115 KiB de RAM en plena pelea
+	// (holy.clx 111836 B) y la memoria quedaba en 145 KiB libres con el hueco mas grande de 73 KiB.
+	sprites = N64MissileGfx(path);
+	if (sprites)
+		return {};
+	ASSIGN_OR_RETURN(ownedSprites, LoadClxListOrSheetWithStatus(path));
+	sprites.emplace(*ownedSprites);
+#else
 	ASSIGN_OR_RETURN(sprites, LoadClxListOrSheetWithStatus(path));
+#endif
 #else
 	if (animFAmt == 1) {
 		char path[MaxMpqPathSize];
@@ -473,6 +486,9 @@ void FreeMissileGFX()
 	for (MissileFileData &missileData : MissileSpriteData) {
 		missileData.FreeGFX();
 	}
+#ifdef __N64__
+	N64MissileGfxFree();
+#endif
 }
 
 } // namespace devilution

@@ -23,6 +23,10 @@
 #include "movie.h"
 #include "options.h"
 #include "pfile.h"
+#include "player.h"
+#ifdef __N64__
+extern "C" int n64_menu_pad(int n);
+#endif
 #include "storm/storm_net.hpp"
 #include "utils/language.h"
 
@@ -131,6 +135,26 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 		    &gameData->nDifficulty);
 
 		gbLoadGame = (dlgresult == SELHERO_CONTINUE);
+#ifdef __N64__
+		// MJ2: "Multi Player" de la N64 = dos jugadores en esta consola; el 2 elige otro heroe guardado
+		if (N64Want2P && dlgresult != SELHERO_PREVIOUS) {
+			uint32_t save2 = N64SaveNumberP2 != UINT32_MAX ? N64SaveNumberP2 : gSaveNumber;
+			n64_menu_pad(2); // MJ5: el heroe del jugador 2 lo elige el mando 2 (si no esta, el 1)
+			while (true) {
+				_selhero_selections res2 = SELHERO_NEW_DUNGEON;
+				UiSelHeroN64Player2Dialog(pfile_ui_set_hero_infos, pfile_ui_save_create, pfile_delete_save, pfile_ui_set_class_stats, &res2, &save2);
+				if (res2 == SELHERO_PREVIOUS) {
+					n64_menu_pad(1);
+					return false;
+				}
+				if (save2 != gSaveNumber)
+					break;
+				UiSelOkDialog(_("Player 2").data(), _("Player 2 must choose a different hero.").data(), false);
+			}
+			n64_menu_pad(1);
+			N64SaveNumberP2 = save2;
+		}
+#endif
 	} else {
 		pSaveNumberFromOptions = gbIsHellfire ? &GetOptions().Hellfire.lastMultiplayerHero : &GetOptions().Diablo.lastMultiplayerHero;
 		gSaveNumber = **pSaveNumberFromOptions;
@@ -181,8 +205,17 @@ void mainmenu_loop()
 				done = true;
 			break;
 		case MAINMENU_MULTIPLAYER:
+#ifdef __N64__
+			// MJ2: dos jugadores en la misma consola (partida de un jugador con un 2o heroe local)
+			N64Want2P = true;
+			if (!InitSinglePlayerMenu())
+				done = true;
+			N64Want2P = false;
+			N64Local2P = false;
+#else
 			if (!InitMultiPlayerMenu())
 				done = true;
+#endif
 			break;
 		case MAINMENU_ATTRACT_MODE:
 			if (gbIsSpawn && !HaveIntro())

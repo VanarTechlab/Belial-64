@@ -24,9 +24,9 @@ bool loopback::SNetReceiveMessage(uint8_t *sender, void **data, size_t *size)
 {
 	if (message_queue.empty())
 		return false;
-	message_last = message_queue.front();
+	*sender = message_queue.front().first;
+	message_last = std::move(message_queue.front().second);
 	message_queue.pop();
-	*sender = plr_single;
 	*size = message_last.size();
 	*data = message_last.data();
 	return true;
@@ -34,10 +34,11 @@ bool loopback::SNetReceiveMessage(uint8_t *sender, void **data, size_t *size)
 
 bool loopback::SNetSendMessage(uint8_t dest, void *data, size_t size)
 {
-	if (dest == plr_single) {
+	// MJ7: con el jugador 2 local usando sus paneles, MyPlayerId es 1: el mensaje es suyo
+	if (dest == plr_single || dest == MyPlayerId) {
 		auto *rawMessage = reinterpret_cast<unsigned char *>(data);
 		const buffer_t message(rawMessage, rawMessage + size);
-		message_queue.push(message);
+		message_queue.push({ MyPlayerId, message });
 	}
 	return true;
 }

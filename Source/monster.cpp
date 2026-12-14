@@ -118,6 +118,9 @@ extern "C" void n64_log(const char *fmt, ...);
 extern "C" void n64_log_flush(void);
 #endif
 
+#ifdef __N64__
+#include "n64_lite.h"
+#endif
 namespace devilution {
 
 CMonster LevelMonsterTypes[MaxLvlMTypes];
@@ -515,6 +518,21 @@ void ClrAllMonsters()
 	}
 }
 
+#ifdef __N64__
+extern "C" int n64_mpk_mode(void);
+// Lite prueba AI: con el Memory Pak los pisos visitados se generan de nuevo; el jefe de una mision ya
+// terminada no debe volver a aparecer (en el original el piso guardado ya lo tenia muerto)
+static bool N64QuestDone(quest_id q)
+{
+	return n64_mpk_mode() && Quests[q]._qactive == QUEST_DONE;
+}
+#else
+static bool N64QuestDone(quest_id)
+{
+	return false;
+}
+#endif
+
 std::expected<void, std::string> PlaceUniqueMonsters()
 {
 	for (size_t u = 0; u < UniqueMonstersData.size(); ++u) {
@@ -526,15 +544,15 @@ std::expected<void, std::string> PlaceUniqueMonsters()
 			continue;
 
 		const auto uniqueType = static_cast<UniqueMonsterType>(u);
-		if (uniqueType == UniqueMonsterType::Garbud && Quests[Q_GARBUD]._qactive == QUEST_NOTAVAIL)
+		if (uniqueType == UniqueMonsterType::Garbud && (Quests[Q_GARBUD]._qactive == QUEST_NOTAVAIL || N64QuestDone(Q_GARBUD)))
 			continue;
-		if (uniqueType == UniqueMonsterType::Zhar && Quests[Q_ZHAR]._qactive == QUEST_NOTAVAIL)
+		if (uniqueType == UniqueMonsterType::Zhar && (Quests[Q_ZHAR]._qactive == QUEST_NOTAVAIL || N64QuestDone(Q_ZHAR)))
 			continue;
-		if (uniqueType == UniqueMonsterType::SnotSpill && Quests[Q_LTBANNER]._qactive == QUEST_NOTAVAIL)
+		if (uniqueType == UniqueMonsterType::SnotSpill && (Quests[Q_LTBANNER]._qactive == QUEST_NOTAVAIL || N64QuestDone(Q_LTBANNER)))
 			continue;
-		if (uniqueType == UniqueMonsterType::Lachdan && Quests[Q_VEIL]._qactive == QUEST_NOTAVAIL)
+		if (uniqueType == UniqueMonsterType::Lachdan && (Quests[Q_VEIL]._qactive == QUEST_NOTAVAIL || N64QuestDone(Q_VEIL)))
 			continue;
-		if (uniqueType == UniqueMonsterType::WarlordOfBlood && Quests[Q_WARLORD]._qactive == QUEST_NOTAVAIL)
+		if (uniqueType == UniqueMonsterType::WarlordOfBlood && (Quests[Q_WARLORD]._qactive == QUEST_NOTAVAIL || N64QuestDone(Q_WARLORD)))
 			continue;
 
 		RETURN_IF_ERROR(PlaceUniqueMonst(uniqueType, minionType, 8));
@@ -558,28 +576,28 @@ std::expected<void, std::string> PlaceQuestMonsters()
 			}
 		}
 
-		if (Quests[Q_LTBANNER].IsAvailable()) {
+		if (Quests[Q_LTBANNER].IsAvailable() && !N64QuestDone(Q_LTBANNER)) {
 			auto dunData = LoadFileInMem<uint16_t>("levels\\l1data\\banner1.dun");
 			RETURN_IF_ERROR(SetMapMonsters(dunData.get(), SetPiece.position.megaToWorld()));
 		}
-		if (Quests[Q_BLOOD].IsAvailable()) {
+		if (Quests[Q_BLOOD].IsAvailable() && !N64QuestDone(Q_BLOOD)) {
 			auto dunData = LoadFileInMem<uint16_t>("levels\\l2data\\blood2.dun");
 			RETURN_IF_ERROR(SetMapMonsters(dunData.get(), SetPiece.position.megaToWorld()));
 		}
-		if (Quests[Q_BLIND].IsAvailable()) {
+		if (Quests[Q_BLIND].IsAvailable() && !N64QuestDone(Q_BLIND)) {
 			auto dunData = LoadFileInMem<uint16_t>("levels\\l2data\\blind2.dun");
 			RETURN_IF_ERROR(SetMapMonsters(dunData.get(), SetPiece.position.megaToWorld()));
 		}
-		if (Quests[Q_ANVIL].IsAvailable()) {
+		if (Quests[Q_ANVIL].IsAvailable() && !N64QuestDone(Q_ANVIL)) {
 			auto dunData = LoadFileInMem<uint16_t>("levels\\l3data\\anvil.dun");
 			RETURN_IF_ERROR(SetMapMonsters(dunData.get(), SetPiece.position.megaToWorld() + Displacement { 2, 2 }));
 		}
-		if (Quests[Q_WARLORD].IsAvailable()) {
+		if (Quests[Q_WARLORD].IsAvailable() && !N64QuestDone(Q_WARLORD)) {
 			auto dunData = LoadFileInMem<uint16_t>("levels\\l4data\\warlord.dun");
 			RETURN_IF_ERROR(SetMapMonsters(dunData.get(), SetPiece.position.megaToWorld()));
 			RETURN_IF_ERROR(AddMonsterType(UniqueMonsterType::WarlordOfBlood, PLACE_SCATTER));
 		}
-		if (Quests[Q_VEIL].IsAvailable()) {
+		if (Quests[Q_VEIL].IsAvailable() && !N64QuestDone(Q_VEIL)) {
 			RETURN_IF_ERROR(AddMonsterType(UniqueMonsterType::Lachdan, PLACE_SCATTER));
 		}
 		if (Quests[Q_ZHAR].IsAvailable() && zharlib == -1) {
@@ -612,10 +630,12 @@ std::expected<void, std::string> PlaceQuestMonsters()
 				RETURN_IF_ERROR(PlaceUniqueMonst(UniqueMonsterType::NaKrul, 0, 0));
 		}
 	} else if (setlvlnum == SL_SKELKING) {
-		RETURN_IF_ERROR(PlaceUniqueMonst(UniqueMonsterType::SkeletonKing, 0, 0));
+		if (!N64QuestDone(Q_SKELKING))
+			RETURN_IF_ERROR(PlaceUniqueMonst(UniqueMonsterType::SkeletonKing, 0, 0));
 	} else if (setlvlnum == SL_BUTCHERLAIR) { /* NDS-GUARIDA */
 		RETURN_IF_ERROR(AddMonsterType(UniqueMonsterType::Butcher, PLACE_UNIQUE));
-		RETURN_IF_ERROR(PlaceUniqueMonst(UniqueMonsterType::Butcher, 0, 0));
+		if (!N64QuestDone(Q_BUTCHER))
+			RETURN_IF_ERROR(PlaceUniqueMonst(UniqueMonsterType::Butcher, 0, 0));
 	} else if (setlvlnum == SL_BOSQUE) { /* NDS-SUCUBOS: graficos de Andariel (aparece al tocar la luz) */
 		const UniqueMonsterType ndsA = NdsAndarielId();
 		if (ndsA != UniqueMonsterType::None)
@@ -624,6 +644,8 @@ std::expected<void, std::string> PlaceQuestMonsters()
 		RETURN_IF_ERROR(AddMonsterType(UniqueMonsterType::Lazarus, PLACE_UNIQUE));
 		RETURN_IF_ERROR(AddMonsterType(UniqueMonsterType::RedVex, PLACE_UNIQUE));
 		RETURN_IF_ERROR(AddMonsterType(UniqueMonsterType::BlackJade, PLACE_UNIQUE));
+		if (N64QuestDone(Q_BETRAYER))
+			return {}; // Lite prueba AI: Lazarus ya muerto
 		RETURN_IF_ERROR(PlaceUniqueMonst(UniqueMonsterType::Lazarus, 0, 0));
 		RETURN_IF_ERROR(PlaceUniqueMonst(UniqueMonsterType::RedVex, 0, 0));
 		RETURN_IF_ERROR(PlaceUniqueMonst(UniqueMonsterType::BlackJade, 0, 0));
@@ -675,7 +697,7 @@ void NewMonsterAnim(Monster &monster, MonsterGraphic graphic, Direction md, Anim
 {
 #ifdef __N64__
 	// v0.9.6 prueba 13 (medicion): quien pone la animacion especial (el esqueleto rojo "se levantaba" al golpearlo)
-	if (graphic == MonsterGraphic::Special) {
+	if (false && graphic == MonsterGraphic::Special) { // Lite prueba Y: apagado (escribia en la SD en mitad del combate)
 		static int n64SpLogs = 0;
 		if (n64SpLogs < 40) {
 			n64SpLogs++;
@@ -733,6 +755,11 @@ DVL_ALWAYS_INLINE bool IsRanged(Monster &monster)
 	return IsAnyOf(monster.ai, MonsterAIID::SkeletonRanged, MonsterAIID::GoatRanged, MonsterAIID::Succubus, MonsterAIID::LazarusSuccubus);
 }
 
+#ifdef __N64__
+#define N64_LOCAL2P_ON N64Local2P
+#else
+#define N64_LOCAL2P_ON false
+#endif
 void UpdateEnemy(Monster &monster)
 {
 	WorldTilePosition target;
@@ -745,7 +772,7 @@ void UpdateEnemy(Monster &monster)
 		for (size_t pnum = 0; pnum < Players.size(); pnum++) {
 			const Player &player = Players[pnum];
 			if (!player.plractive || !player.isOnActiveLevel() || player._pLvlChanging
-			    || (player.hasNoLife() && gbIsMultiplayer))
+			    || (player.hasNoLife() && (gbIsMultiplayer || N64_LOCAL2P_ON)))
 				continue;
 			const bool sameroom = (dTransVal[position.x][position.y] == dTransVal[player.position.tile.x][player.position.tile.y]);
 			const int dist = position.WalkingDistance(player.position.tile);
@@ -1276,7 +1303,7 @@ void MonsterAttackPlayer(Monster &monster, Player &player, int hit, int minDam, 
 	// New method fixes a bug which caused the maximum possible damage value to be 63/64ths too low.
 	Fixed26_6 dam = Fixed26_6::fromRaw(RandomIntBetween(minDam << 6, maxDam << 6));
 	dam = std::max(dam + Fixed26_6::fromInt(player._pIGetHit), Fixed26_6::fromInt(1));
-	if (&player == MyPlayer) {
+	if (N64_OWNED(player)) {
 		if (player.wReflections > 0) {
 			const Fixed26_6 reflectedDamage = CheckReflect(monster, player, dam);
 			dam = std::max(dam - reflectedDamage, Fixed26_6::fromInt(0));
@@ -1873,6 +1900,10 @@ bool IsTileAccessible(const Monster &monster, Point position)
 	return IsTileSafe(monster, position);
 }
 
+#ifdef __N64__
+extern "C" unsigned n64_us(void);
+extern "C" void n64_prof_add(int which, unsigned us);
+#endif
 bool AiPlanWalk(Monster &monster)
 {
 	int8_t path[MaxPathLengthMonsters];
@@ -1880,9 +1911,44 @@ bool AiPlanWalk(Monster &monster)
 	/** Maps from walking path step to facing direction. */
 	const Direction plr2monst[9] = { Direction::South, Direction::NorthEast, Direction::NorthWest, Direction::SouthEast, Direction::SouthWest, Direction::North, Direction::East, Direction::South, Direction::West };
 
+#ifdef __N64__
+	// FPS11: MEDIDO (FPS5-FPS7) tirones de 60-110 ms en peleas = busquedas de camino de monstruos en un solo tic.
+	// 1) si la busqueda de ESTE monstruo con el mismo origen y destino fallo hace menos de 0,5 s, se da por fallida
+	// 2) presupuesto: como mucho ~8 ms de busquedas cada 30 ms; las que no caben se dejan para el tic siguiente
+	//    (AiPlanWalk devuelve false: el monstruo hace lo mismo que cuando no encuentra camino)
+	static unsigned n64WinStart, n64Spent;
+	static unsigned n64FailAt[MaxMonsters];
+	static Point n64FailFrom[MaxMonsters], n64FailTo[MaxMonsters];
+	const size_t n64Id = monster.getId();
+	const unsigned n64Now = n64_us();
+	if (n64Id < MaxMonsters && n64FailFrom[n64Id] == monster.position.tile && n64FailTo[n64Id] == monster.enemyPosition
+	    && n64Now - n64FailAt[n64Id] < 500000) {
+		n64_prof_add(57, 1);
+		return false;
+	}
+	if (n64Now - n64WinStart > 30000) {
+		n64WinStart = n64Now;
+		n64Spent = 0;
+	}
+	if (n64Spent > 8000) {
+		n64_prof_add(56, 1);
+		return false;
+	}
+	const int n64Found = FindPath(CanStep, [&monster](Point position) { return IsTileAccessible(monster, position); }, monster.position.tile, monster.enemyPosition, path, MaxPathLengthMonsters);
+	n64Spent += n64_us() - n64Now;
+	if (n64Found == 0) {
+		if (n64Id < MaxMonsters) {
+			n64FailFrom[n64Id] = monster.position.tile;
+			n64FailTo[n64Id] = monster.enemyPosition;
+			n64FailAt[n64Id] = n64_us();
+		}
+		return false;
+	}
+#else
 	if (FindPath(CanStep, [&monster](Point position) { return IsTileAccessible(monster, position); }, monster.position.tile, monster.enemyPosition, path, MaxPathLengthMonsters) == 0) {
 		return false;
 	}
+#endif
 
 	RandomWalk(monster, plr2monst[path[0]]);
 	return true;
@@ -3630,11 +3696,37 @@ static_assert(sizeof(uintptr_t) == 4, "cabecera de 8 bytes: direccion + paleta")
 // de 1792 bytes para las animaciones del jugador (uno por animacion).
 constexpr size_t N64HdrArenaSize = 40 * 1024;
 constexpr size_t N64PlrSlotSize = 1792;
-constexpr size_t N64PlrSlots = 9;
+constexpr size_t N64PlrSlots = 18; // MJ1: 9 animaciones x 2 jugadores locales
 // v0.8.6 prueba 6: zona para el pueblo (aldeanos, vaca, ventanas de alijo y tienda)
 constexpr size_t N64TownArenaSize = 8 * 1024;
-alignas(16) uint8_t N64ClxArena[N64HdrArenaSize + N64PlrSlotSize * N64PlrSlots + N64TownArenaSize];
+// Lite prueba AC: zona para las cabeceras de los misiles (todas juntas: 8,7 KiB)
+constexpr size_t N64MisArenaSize = 12 * 1024;
+// Lite prueba AL: zona para las tablas de las fuentes grandes (42 y 46: 6 archivos x 1040 bytes)
+constexpr size_t N64FontArenaSize = 8 * 1024;
+alignas(16) uint8_t N64ClxArena[N64HdrArenaSize + N64PlrSlotSize * N64PlrSlots + N64TownArenaSize + N64MisArenaSize + N64FontArenaSize];
 uint8_t *const N64TownArena = N64ClxArena + N64HdrArenaSize + N64PlrSlotSize * N64PlrSlots;
+uint8_t *const N64MisArena = N64TownArena + N64TownArenaSize;
+uint8_t *const N64FontArena = N64MisArena + N64MisArenaSize;
+size_t N64FontUsed = 0;
+uint8_t *N64FontAlloc(size_t n)
+{
+	n = (n + 7) & ~size_t { 7 };
+	if (N64FontUsed + n > N64FontArenaSize)
+		return nullptr;
+	uint8_t *p = N64FontArena + N64FontUsed;
+	N64FontUsed += n;
+	return p;
+}
+size_t N64MisUsed = 0;
+uint8_t *N64MisAlloc(size_t n)
+{
+	n = (n + 7) & ~size_t { 7 };
+	if (N64MisUsed + n > N64MisArenaSize)
+		return nullptr;
+	uint8_t *p = N64MisArena + N64MisUsed;
+	N64MisUsed += n;
+	return p;
+}
 size_t N64TownUsed = 0;
 uint8_t *N64TownAlloc(size_t n)
 {
@@ -3862,20 +3954,20 @@ bool N64LoadPlayerSheetFromCart(const char *assetPath, const uint8_t *trnA, cons
 // v0.8.6 prueba 6: graficos del pueblo en el cartucho (como los monstruos). 'path' con extension .clx.
 // Devuelve la direccion en el cartucho y si es una hoja (varias listas) o una lista. 0 si no se pudo.
 namespace {
-uint8_t *N64CartClx(const char *path, uint16_t &numLists)
+uint8_t *N64CartClx(const char *path, uint16_t &numLists, uint8_t *(*arenaAlloc)(size_t) = N64TownAlloc, size_t *arenaUsed = &N64TownUsed)
 {
 	const AssetRef ref = FindAsset(path);
 	uint32_t size = 0;
 	const uint32_t addr = ref.ok() ? n64_mon_copy(ref.path, &size) : 0;
 	if (addr == 0)
 		return nullptr;
-	const size_t mark = N64TownUsed;
+	const size_t mark = *arenaUsed;
 	const uint32_t first = N64ReadLE32(addr);
 	if (first * 4 + 8 <= size && N64ReadLE32(addr + first * 4 + 4) == size) {
 		numLists = 0; // una lista
-		uint8_t *list = N64BuildList(addr, size, nullptr, N64TownAlloc);
+		uint8_t *list = N64BuildList(addr, size, nullptr, arenaAlloc);
 		if (list == nullptr)
-			N64TownUsed = mark;
+			*arenaUsed = mark;
 		return list;
 	}
 	const uint32_t n = first / 4;
@@ -3883,14 +3975,14 @@ uint8_t *N64CartClx(const char *path, uint16_t &numLists)
 		return nullptr;
 	uint8_t raw[64];
 	n64_mon_read(raw, addr, n * 4);
-	uint8_t *sheet = N64TownAlloc(n * 4);
+	uint8_t *sheet = arenaAlloc(n * 4);
 	if (sheet == nullptr)
 		return nullptr;
 	for (uint32_t k = 0; k < n; ++k) {
 		const uint32_t off = LoadLE32(&raw[k * 4]);
-		uint8_t *list = off < size ? N64BuildList(addr + off, size - off, nullptr, N64TownAlloc) : nullptr;
+		uint8_t *list = off < size ? N64BuildList(addr + off, size - off, nullptr, arenaAlloc) : nullptr;
 		if (list == nullptr) {
-			N64TownUsed = mark;
+			*arenaUsed = mark;
 			return nullptr;
 		}
 		WriteLE32(&sheet[k * 4], static_cast<uint32_t>(list - sheet));
@@ -3903,6 +3995,40 @@ uint8_t *N64CartClx(const char *path, uint16_t &numLists)
 void N64TownGfxFree()
 {
 	N64TownUsed = 0;
+}
+
+OptionalClxSpriteListOrSheet N64MissileGfx(const char *path)
+{
+	uint16_t numLists = 0;
+	uint8_t *p = N64CartClx(path, numLists, N64MisAlloc, &N64MisUsed);
+	if (p == nullptr)
+		return std::nullopt;
+	LogVerbose("N64: misil {} en el cartucho ({} listas, cabeceras usadas {} bytes)", path, numLists, N64MisUsed);
+	return ClxSpriteListOrSheet { p, numLists };
+}
+
+void N64MissileGfxFree()
+{
+	N64MisUsed = 0;
+}
+
+extern "C" uint32_t n64_font_copy(const char *path, uint32_t *size);
+OptionalClxSpriteList N64FontGfx(const char *path)
+{
+	const AssetRef ref = FindAsset(path);
+	uint32_t size = 0;
+	const uint32_t addr = ref.ok() ? n64_font_copy(ref.path, &size) : 0;
+	if (addr == 0)
+		return std::nullopt;
+	uint8_t *list = N64BuildList(addr, size, nullptr, N64FontAlloc);
+	if (list == nullptr)
+		return std::nullopt;
+	return ClxSpriteList { list };
+}
+
+void N64FontGfxFree()
+{
+	N64FontUsed = 0;
 }
 
 OptionalClxSpriteList N64TownList(const char *path, OptionalOwnedClxSpriteList &fallback)
@@ -4323,7 +4449,7 @@ void ApplyMonsterDamage(DamageType damageType, Monster &monster, Fixed26_6 damag
 
 void MonsterReducePlayerAttribute(Monster &monster, Player &player)
 {
-	if (&player != MyPlayer)
+	if (!N64_OWNED(player))
 		return;
 
 	if (monster.reducePlayerStrength > 0) {
@@ -4405,7 +4531,7 @@ void M_GetKnockback(Monster &monster, WorldTilePosition attackerStartPos)
 void N64LogHit(const Monster &monster, int dam, bool hard)
 {
 	static int n64HitAll = 0;
-	if (n64HitAll >= 60)
+	if (true || n64HitAll >= 60) // Lite prueba Y: apagado (mucho registro en combate)
 		return;
 	n64HitAll++;
 	n64_log("pega: %s (tipo %d) dano %d, fuerte %d, modo %d, vida %d/%d", std::string(monster.data().name).c_str(), static_cast<int>(monster.type().type),
@@ -4572,6 +4698,11 @@ void DoEnding()
 	if (gbIsSpawn)
 		return;
 
+#if defined(__N64__) && N64_LITE
+	// Belial 64 Lite: solo cabe una victoria; la del guerrero (el que se clava la piedra) para todos
+	play_movie("gendata\\diabvic2.smk", false);
+	if (false)
+#endif
 	switch (MyPlayer->_pClass) {
 	case HeroClass::Sorcerer:
 	case HeroClass::Monk:

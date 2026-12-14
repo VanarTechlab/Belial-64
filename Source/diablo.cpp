@@ -1289,7 +1289,7 @@ void DiabloInitScreen()
 void SetApplicationVersions()
 {
 #ifdef __N64__
-	*BufCopy(gszProductName, "Belial 64 v0.9.8 - DevilutionX ", PROJECT_VERSION) = '\0'; // v0.8.5: version publicada
+	*BufCopy(gszProductName, "Belial 64 v1.0 - DevilutionX ", PROJECT_VERSION) = '\0'; // v0.8.5: version publicada
 #else
 	*BufCopy(gszProductName, PROJECT_NAME, " v", PROJECT_VERSION) = '\0';
 #endif
@@ -1620,6 +1620,91 @@ void UpdateMonsterLights()
 #define N64_T0() do { } while (0)
 #define N64_T(slot) do { } while (0)
 #endif
+#ifdef __N64__
+extern "C" int n64_menu_pad(int n);
+extern "C" void n64_log(const char *fmt, ...);
+extern "C" void n64_cel_cache_release(void);
+extern "C" void n64_pad_inject(int bit);
+extern "C" int n64_heap_free_kib(void);
+// MJ7: los paneles (inventario, personaje, hechizos, misiones) del jugador 2 son los del juego: mientras los usa,
+// MyPlayer pasa a ser el jugador 2, el mando 2 maneja los menus y el mundo queda en pausa (como en PlayStation).
+// el fondo del inventario lleva la silueta de la clase de MyPlayer (InitInv): se cambia si las clases difieren.
+// Se suelta antes de cargar el otro (unos 75 KiB) para que caiga en el mismo hueco.
+static void N64P2InvArt()
+{
+	if (Players[0]._pClass == Players[1]._pClass)
+		return;
+	// primero se suelta la cache de CEL (vive en el bloque fijo): si el heap no tiene un hueco de 75 KiB, el
+	// fondo cae en el bloque fijo y aun queda sitio para la capa de menus (300 KiB)
+	n64_cel_cache_release();
+	FreeInvGFX();
+	InitInv();
+	n64_log("jugador 2: fondo del inventario de la clase %d (libre %d KiB)", static_cast<int>(MyPlayer->_pClass), n64_heap_free_kib());
+}
+static bool N64AnyPanelOpen()
+{
+	// MJ18: tambien tiendas y textos de los aldeanos
+	return invflag || CharFlag || SpellbookFlag || QuestLogIsOpen || SpellSelectFlag || IsStashOpen || pcurs >= CURSOR_FIRSTITEM
+	    || IsPlayerInStore() || qtextflag;
+}
+static bool N64P2Panels()
+{
+	if (N64P2Swapped) {
+		if (N64AnyPanelOpen())
+			return true;
+		MyPlayer = &Players[0];
+		MyPlayerId = 0;
+		InspectPlayer = MyPlayer;
+		N64P2InvArt();
+		n64_menu_pad(1);
+		N64P2Swapped = false;
+		N64P2ResyncPad = true;
+		n64_log("jugador 2: cierra sus paneles");
+		return false;
+	}
+	if (N64P2WantsTalk >= 0 && !N64AnyPanelOpen() && N64Local2PBoth() && !gmenu_is_active()) {
+		// MJ18: el jugador 2 habla con un aldeano: toma los mandos (MyPlayer = jugador 2, mando 2 en los menus) y
+		// la tienda usa su oro, su inventario y sus objetos. Al cerrarla vuelve todo al jugador 1 (arriba).
+		const int t = N64P2WantsTalk;
+		N64P2WantsTalk = -1;
+		N64P2WantsPanel = -1;
+		ClrPlrPath(Players[0]);
+		MyPlayer = &Players[1];
+		MyPlayerId = 1;
+		InspectPlayer = MyPlayer;
+		N64P2Swapped = true;
+		N64P2InvArt();
+		n64_menu_pad(2);
+		TalkToTowner(Players[1], t);
+		n64_log("jugador 2: habla con el aldeano %d (tienda %d, texto %d)", t, IsPlayerInStore() ? 1 : 0, qtextflag ? 1 : 0);
+		return true;
+	}
+	N64P2WantsTalk = -1;
+	if (N64AnyPanelOpen()) {
+		// MJ12 (Vanar): con dos jugadores el mundo tambien queda en pausa mientras el jugador 1 usa sus paneles
+		N64P2WantsPanel = -1;
+		return true;
+	}
+	if (N64P2WantsPanel < 0)
+		return false;
+	const int n64Button = N64P2WantsPanel;
+	N64P2WantsPanel = -1;
+	if (!(N64Local2PBoth() || N64P1DeadP2Alive()) || N64AnyPanelOpen() || gmenu_is_active() || n64_menu_pad(2) == 0) {
+		n64_menu_pad(1);
+		return false;
+	}
+	ClrPlrPath(Players[0]);
+	MyPlayer = &Players[1];
+	MyPlayerId = 1;
+	InspectPlayer = MyPlayer;
+	N64P2Swapped = true;
+	N64P2InvArt(); // MJ8: fondo del inventario con la silueta de su clase
+	n64_pad_inject(n64Button); // MJ14: el boton que pidio el panel llega como pulsacion entera
+	n64_log("jugador 2: abre sus paneles (juego en pausa)");
+	return true;
+}
+#endif
+
 void GameLogic()
 {
 	N64_T0();
@@ -1629,9 +1714,16 @@ void GameLogic()
 	if (!ProcessInput()) {
 		return;
 	}
+#ifdef __N64__
+	if (N64Local2P && N64P2Panels())
+		return; // MJ7: pausa mientras el jugador 2 usa sus paneles
+#endif
 	N64_T(18);
 	if (gbProcessPlayers) {
 		gGameLogicStep = GameLogicStep::ProcessPlayers;
+#ifdef __N64__
+		N64Local2PTick(); // MJ1: mando 2
+#endif
 		ProcessPlayers();
 	}
 	N64_T(5);
@@ -1648,6 +1740,10 @@ void GameLogic()
 		gGameLogicStep = GameLogicStep::ProcessMissiles;
 		ProcessMissiles();
 		N64_T(8);
+#ifdef __N64__
+		n64_prof_add(38, static_cast<unsigned>(Missiles.size())); // FPS1
+		n64_prof_add(39, static_cast<unsigned>(ActiveLightCount));
+#endif
 		gGameLogicStep = GameLogicStep::ProcessItems;
 		ProcessItems();
 		N64_T(9);
@@ -1676,6 +1772,9 @@ void GameLogic()
 
 	sound_update();
 	CheckTriggers();
+#ifdef __N64__
+	N64P2Triggers();
+#endif
 	CheckQuests();
 	RedrawViewport();
 	pfile_update(false);
@@ -2503,8 +2602,8 @@ void InitPadmapActions()
 	    "QuestLog",
 	    N_("Quest log"),
 	    N_("Open Quest log."),
-#ifdef __N64__ // N64 (f2v45): C-arriba abre las misiones (ya no hay boton Back)
-	    ControllerButton_AXIS_TRIGGERLEFT,
+#ifdef __N64__ // N64 (f2v45): C-arriba abre las misiones. MJ13 (Vanar): ahora la cruceta arriba (el mapa pasa a C arriba)
+	    ControllerButton_BUTTON_DPAD_UP,
 #else
 	    { ControllerButton_BUTTON_BACK, ControllerButton_AXIS_TRIGGERLEFT },
 #endif
@@ -2512,7 +2611,11 @@ void InitPadmapActions()
 		    ProcessGameAction(GameAction { GameActionType_TOGGLE_QUEST_LOG });
 	    },
 	    nullptr,
+#ifdef __N64__
+	    []() { return CanPlayerTakeAction() && !InGameMenu() && !N64GameUIPanelActive(); });
+#else
 	    []() { return CanPlayerTakeAction() && !InGameMenu(); });
+#endif
 	options.Padmapper.AddAction(
 	    "SpellBook",
 	    N_("Spellbook"),
@@ -2550,11 +2653,11 @@ void InitPadmapActions()
 	    "ToggleAutomap",
 	    N_("Toggle automap"),
 	    N_("Toggles if automap is displayed."),
-#ifdef __N64__ // N64: cruceta arriba = mapa
-	    ControllerButton_BUTTON_DPAD_UP,
+#ifdef __N64__ // N64: cruceta arriba = mapa. MJ13 (Vanar): el mapa pasa a C arriba
+	    ControllerButton_AXIS_TRIGGERLEFT,
 	    DoAutoMap,
 	    nullptr,
-	    []() { return !InGameMenu() && !N64GameUIPanelActive(); });
+	    []() { return !InGameMenu(); });
 #else
 	    ControllerButton_BUTTON_LEFTSTICK,
 	    DoAutoMap);
@@ -3367,9 +3470,23 @@ void LoadGameLevelStash()
 	gbIsHellfireSaveGame = isHellfireSaveGame;
 }
 
+#ifdef __N64__
+extern "C" int n64_mpk_mode(void);
+// Lite prueba AD: sin SD (Memory Pak) los pisos no se guardan: un piso visitado se genera de nuevo
+static bool N64Visited(bool visited)
+{
+	return visited && !n64_mpk_mode();
+}
+#else
+static bool N64Visited(bool visited)
+{
+	return visited;
+}
+#endif
+
 std::expected<void, std::string> LoadGameLevelDungeon(bool firstflag, lvl_entry lvldir, const Player &myPlayer)
 {
-	if (firstflag || lvldir == ENTRY_LOAD || !myPlayer._pLvlVisited[currlevel] || gbIsMultiplayer) {
+	if (firstflag || lvldir == ENTRY_LOAD || !N64Visited(myPlayer._pLvlVisited[currlevel]) || gbIsMultiplayer) {
 		HoldThemeRooms();
 		[[maybe_unused]] const uint32_t mid1Seed = GetLCGEngineState();
 		InitGolems();
@@ -3480,7 +3597,7 @@ std::expected<void, std::string> LoadGameLevelTown(bool firstflag, lvl_entry lvl
 
 	IncProgress();
 
-	if (!firstflag && lvldir != ENTRY_LOAD && myPlayer._pLvlVisited[currlevel] && !gbIsMultiplayer)
+	if (!firstflag && lvldir != ENTRY_LOAD && N64Visited(myPlayer._pLvlVisited[currlevel]) && !gbIsMultiplayer)
 		RETURN_IF_ERROR(LoadLevel());
 	if (gbIsMultiplayer)
 		DeltaLoadLevel();
@@ -3527,7 +3644,7 @@ std::expected<void, std::string> LoadGameLevelSetLevel(bool firstflag, lvl_entry
 	InitMultiView();
 	IncProgress();
 
-	if (firstflag || lvldir == ENTRY_LOAD || !myPlayer._pSLvlVisited[setlvlnum] || gbIsMultiplayer) {
+	if (firstflag || lvldir == ENTRY_LOAD || !N64Visited(myPlayer._pSLvlVisited[setlvlnum]) || gbIsMultiplayer) {
 		InitItems();
 		SavePreLighting();
 	} else {
@@ -3636,6 +3753,9 @@ std::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 {
 	const _music_id neededTrack = GetLevelMusic(leveltype);
 
+#ifdef __N64__
+	N64Local2PFollow(); // MJ1: el jugador 2 local va al mismo piso que el 1
+#endif
 	ClearFloatingNumbers();
 	LoadGameLevelStopMusic(neededTrack);
 	LoadGameLevelResetCursor();
@@ -3689,9 +3809,24 @@ std::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 	} else {
 		RETURN_IF_ERROR(LoadGameLevelStandardLevel(firstflag, lvldir, myPlayer));
 	}
+#ifdef __N64__
+	// Lite prueba AI: mapa de los pisos ya visitados en esta partida (los pisos se generan de nuevo)
+	if (firstflag)
+		N64AutomapClear();
+	{
+		const bool tryRestore = !firstflag && n64_mpk_mode() && lvldir != ENTRY_LOAD
+		    && (setlevel ? myPlayer._pSLvlVisited[setlvlnum] : myPlayer._pLvlVisited[currlevel]);
+		const bool ok = N64AutomapLevelReady(tryRestore);
+		if (tryRestore)
+			N64_PASO("mapa del piso recordado: %s", ok ? "si" : "no (otro piso o sin mapa)");
+	}
+#endif
 
 	SyncPortals();
 	LoadGameLevelSyncPlayerEntry(lvldir);
+#ifdef __N64__
+	N64Local2PPlace(lvldir == ENTRY_LOAD);
+#endif
 
 	IncProgress();
 	IncProgress();

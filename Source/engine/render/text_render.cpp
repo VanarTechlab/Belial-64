@@ -36,6 +36,12 @@
 #include "utils/log.hpp"
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
+#ifdef __N64__
+#include "n64_town_gfx.hpp"
+namespace devilution {
+extern bool gbRunGame;
+}
+#endif
 
 namespace devilution {
 
@@ -48,6 +54,9 @@ constexpr char32_t ZWSP = U'\u200B'; // Zero-width space
 struct OwnedFontStack {
 	OptionalOwnedClxSpriteList baseFont;
 	OptionalOwnedClxSpriteList overrideFont;
+#ifdef __N64__
+	OptionalClxSpriteList n64CartFont; // Lite prueba AL: la fuente esta en la ROM (en la RAM solo su tabla)
+#endif
 };
 
 struct FontStack {
@@ -59,6 +68,9 @@ struct FontStack {
 	explicit FontStack(const OwnedFontStack &owned)
 	{
 		if (owned.baseFont.has_value()) baseFont.emplace(*owned.baseFont);
+#ifdef __N64__
+		else if (owned.n64CartFont.has_value()) baseFont = owned.n64CartFont;
+#endif
 		if (owned.overrideFont.has_value()) overrideFont.emplace(*owned.overrideFont);
 	}
 
@@ -212,6 +224,15 @@ FontStack LoadFont(GameFontTables size, text_color color, uint16_t row)
 
 	// Load the base glyphs:
 	GetFontPath(size, row, ".clx", &path[0]);
+#ifdef __N64__
+	// Lite prueba AL: en partida las fuentes grandes (42 y 46, la del menu de START = 90 KiB) se leen de la
+	// ROM como los monstruos; MEDIDO (AK): cargada en la RAM dejaba 77 KiB libres con un hueco de 28 KiB.
+	if (gbRunGame && (size == GameFont42 || size == GameFont46) && !font.overrideFont.has_value()) {
+		font.n64CartFont = N64FontGfx(path);
+		if (font.n64CartFont.has_value())
+			return FontStack(font);
+	}
+#endif
 	font.baseFont = LoadOptionalClx(path);
 
 #ifndef UNPACKED_MPQS
@@ -631,6 +652,9 @@ void LoadSmallSelectionSpinner()
 void UnloadFonts()
 {
 	Fonts.clear();
+#ifdef __N64__
+	N64FontGfxFree();
+#endif
 }
 
 int GetLineWidth(std::string_view text, GameFontTables size, int spacing, int *charactersInLine)

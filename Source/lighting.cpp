@@ -27,6 +27,10 @@
 #include "utils/status_macros.hpp"
 #include "vision.hpp"
 
+#ifdef __N64__
+extern "C" void n64_prof_add(int which, unsigned us);
+#endif
+
 namespace devilution {
 
 std::array<bool, MAXVISION> VisionActive;
@@ -401,6 +405,9 @@ void ProcessLightList()
 		if (TileHasAny(light.position.tile, TileProperties::Solid))
 			continue; // Monster hidden in a wall, don't spoil the surprise
 		DoLighting(light.position.tile, light.radius, light.position.offset);
+#ifdef __N64__
+		n64_prof_add(42, 1); // FPS1: luces rehechas
+#endif
 	}
 
 	UpdateLighting = false;
@@ -471,13 +478,15 @@ void ProcessVisionList()
 			continue;
 		const Light &vision = VisionList[id];
 		MapExplorationType doautomap = MAP_EXP_SELF;
-		if (&player != MyPlayer)
+		if (!N64_OWNED(player))
 			doautomap = player.friendlyMode ? MAP_EXP_OTHERS : MAP_EXP_NONE;
+		// MJ3: el jugador 2 local tambien "ve" (marca las casillas como iluminadas): si no, cerca de el los
+		// monstruos y objetos solo se veian cuando el jugador 1 tambien los tenia a la vista
 		DoVision(
 		    vision.position.tile,
 		    vision.radius,
 		    doautomap,
-		    &player == MyPlayer);
+		    N64_OWNED(player));
 	}
 
 	UpdateVision = false;

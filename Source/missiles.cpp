@@ -331,7 +331,7 @@ bool MonsterMHit(const Player &player, Monster &monster, int mindam, int maxdam,
 	if (resist)
 		dam >>= 2;
 
-	if (&player == MyPlayer)
+	if (N64_OWNED(player))
 		ApplyMonsterDamage(damageType, monster, Fixed26_6::fromRaw(dam));
 
 	if (monster.hasNoLife()) {
@@ -358,6 +358,10 @@ bool Plr2PlrMHit(const Player &player, Player &target, int mindam, int maxdam, i
 {
 	if (sgGameInitInfo.bFriendlyFire == 0 && player.friendlyMode)
 		return false;
+#ifdef __N64__
+	if (N64Local2P)
+		return false; // MJ10: los dos jugadores de la misma consola nunca se hacen dano (como en PlayStation)
+#endif
 
 	*blocked = false;
 
@@ -1190,7 +1194,7 @@ bool PlayerMHit(Player &player, Monster *monster, int dist, int mind, int maxd, 
 
 	if (resper > 0) {
 		damage -= damage * resper / 100;
-		if (&player == MyPlayer) {
+		if (N64_OWNED(player)) {
 			ApplyPlrDamage(damageType, player, damage, 0, deathReason);
 		}
 
@@ -1200,7 +1204,7 @@ bool PlayerMHit(Player &player, Monster *monster, int dist, int mind, int maxd, 
 		return true;
 	}
 
-	if (&player == MyPlayer) {
+	if (N64_OWNED(player)) {
 		ApplyPlrDamage(damageType, player, damage, 0, deathReason);
 	}
 
@@ -3441,6 +3445,14 @@ void ProcessTownPortal(Missile &missile)
 				NetSendCmdParam1(true, CMD_WARP, missile._misource);
 				player._pmode = PM_NEWLVL;
 			}
+#ifdef __N64__
+			// MJ19: con el jugador 1 muerto, el 2 usa el portal y el 1 viaja con el
+			else if (N64P1DeadP2Alive() && &player == &Players[1] && MyPlayer == &Players[0]) {
+				NetSendCmdParam1(true, CMD_WARP, missile._misource);
+				MyPlayer->_pmode = PM_NEWLVL;
+
+			}
+#endif
 		}
 	}
 

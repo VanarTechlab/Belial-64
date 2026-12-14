@@ -5,6 +5,8 @@
  */
 #include "pfile.h"
 
+#include "automap.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -37,6 +39,7 @@
 #include "utils/endian_swap.hpp"
 #include "utils/file_util.h"
 #include "utils/language.h"
+#include "diablo_msg.hpp"
 #include "utils/parse_int.hpp"
 #include "utils/paths.h"
 #include "utils/sdl_compat.h"
@@ -62,6 +65,9 @@
 #ifdef __N64__
 extern "C" void n64_paso(const char *fmt, ...);
 extern "C" void n64_zona(int on);
+extern "C" int n64_mpk_mode(void);  // Lite prueba AD: sin SD, partidas en el Memory Pak (solo el heroe)
+extern "C" void n64_mpk_sync(void); // escribe en el Memory Pak lo que cambio
+extern "C" int n64_save_full(void);  // MJ21: el cartucho esta lleno
 #define N64_PASO(...) n64_paso(__VA_ARGS__)
 #else
 #define N64_PASO(...) ((void)0)
@@ -559,6 +565,7 @@ HeroCompareResult CompareSaves(const std::string &actualSavePath, const std::str
 
 void pfile_write_hero(SaveWriter &saveWriter, bool writeGameData)
 {
+// Lite prueba AH: con el Memory Pak la partida ("game") se guarda comprimida (los pisos no)
 	if (writeGameData) {
 		N64_PASO("guardar: datos de la partida");
 		SaveGameData(saveWriter);
@@ -574,7 +581,13 @@ void pfile_write_hero(SaveWriter &saveWriter, bool writeGameData)
 	if (!gbVanilla) {
 		SaveHotkeys(saveWriter, myPlayer);
 		N64_PASO("guardar: objetos");
-		SaveHeroItems(saveWriter, myPlayer);
+#ifdef __N64__
+		// MJ28: "heroitems" solo si algun objeto no se puede recrear igual desde "hero" (ahorra ~9 paginas)
+		if (N64HeroItemsRedundant(myPlayer))
+			saveWriter.RemoveHashEntry("heroitems");
+		else
+#endif
+			SaveHeroItems(saveWriter, myPlayer);
 	}
 	N64_PASO("guardar: personaje hecho");
 }
@@ -684,6 +697,27 @@ void pfile_write_hero(bool writeGameData)
 {
 	SaveWriter saveWriter = GetSaveWriter(gSaveNumber, /*carryForward=*/writeGameData);
 	pfile_write_hero(saveWriter, writeGameData);
+#ifdef __N64__
+	if (N64Local2P && Players.size() > 1 && N64SaveNumberP2 != UINT32_MAX && N64SaveNumberP2 != gSaveNumber) {
+		// MJ2: tambien el heroe del jugador 2 (en su propia ranura; su partida de un jugador no se toca)
+		N64_PASO("guardar: jugador 2");
+		SaveWriter saveWriter2 = GetSaveWriter(N64SaveNumberP2);
+		Player &player2 = Players[1];
+		PlayerPack pk2;
+		PackPlayer(pk2, player2);
+		EncodeHero(saveWriter2, &pk2);
+		if (!gbVanilla) {
+			SaveHotkeys(saveWriter2, player2);
+			if (N64HeroItemsRedundant(player2)) // MJ28
+				saveWriter2.RemoveHashEntry("heroitems");
+			else
+				SaveHeroItems(saveWriter2, player2);
+		}
+	}
+	n64_mpk_sync();
+	if (n64_save_full()) // MJ21: que se entere de que NO se guardo
+		InitDiabloMsg(GetLanguageCode().substr(0, 2) == "es" ? "Cartucho lleno: NO se guardo. Borra o copia heroes." : "Cartridge full: NOT saved. Delete or copy heroes.", 6000);
+#endif
 
 #ifdef __EMSCRIPTEN__
 	// Persist saves to IndexedDB for browser storage
@@ -806,6 +840,9 @@ bool pfile_ui_save_create(_uiheroinfo *heroinfo)
 		SaveHotkeys(saveWriter, player);
 		SaveHeroItems(saveWriter, player);
 	}
+#ifdef __N64__
+	n64_mpk_sync();
+#endif
 
 	return true;
 }
@@ -846,6 +883,9 @@ bool pfile_delete_save(_uiheroinfo *heroInfo)
 		RemoveFile(GetSavePath(saveNum).c_str());
 #endif
 	}
+#ifdef __N64__
+	n64_mpk_sync();
+#endif
 	return true;
 }
 
@@ -872,6 +912,19 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player)
 
 void pfile_save_level()
 {
+#ifdef __N64__
+	if (n64_mpk_mode()) {
+		// Lite prueba AJ: en un jugador el piso solo se marcaba como visitado en SaveLevel, que aqui no se llama
+		// (MEDIDO AI: el mapa nunca se devolvia). Ahora se marca igual que alli.
+		Player &myPlayer = *MyPlayer;
+		if (setlevel)
+			myPlayer._pSLvlVisited[setlvlnum] = true;
+		else
+			myPlayer._pLvlVisited[currlevel] = true;
+		N64AutomapStash(); // Lite prueba AI: el mapa del piso si se recuerda (en la RAM, durante la partida)
+		return;            // Lite prueba AD: sin SD los pisos no se guardan (se generan de nuevo)
+	}
+#endif
 	N64_PASO("guardar el piso %d: inicio", static_cast<int>(currlevel));
 	SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
 	SaveLevel(saveWriter);

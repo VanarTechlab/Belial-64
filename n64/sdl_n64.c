@@ -33,6 +33,13 @@
 #ifndef N64_RELEASE
 #define N64_RELEASE 1 /* v0.9.8: version publicada, sin registro */
 #endif
+/* Belial 64 Lite (2026-12-08): todo el juego dentro de la ROM de 64 MB, sin SD (ver lite_n64.inc) */
+#ifndef N64_LITE
+#define N64_LITE 1
+#endif
+#include <fcntl.h>
+static int lite_sd __attribute__((unused)); /* Lite: hay SD (solo para partidas y registro) */
+static int joypad_ok; /* prueba AE6: joypad_init ya hecho */
 static int log_crash; /* hay un error grave: volcar a la SD las ultimas lineas de la pantalla */
 /* ---------------- registro de mensajes (stdout/stderr) ---------------- */
 #ifndef N64_WATCH_ADDR
@@ -57,7 +64,8 @@ static int log_important(const char *t)
 }
 int n64_heap_free_kib(void);
 static int log_sd;
-static char sd_buf[16384];
+static int log_loading; /* v1.0: cargando un nivel: no se escribe el registro en la SD (se cuelga la ED64 Plus) */
+static char sd_buf[32768]; /* prueba Z: antes 16 KiB y se perdia un trozo al cargar */
 static int sd_used;
 static unsigned sd_err, sd_lost;
 static int sd_errno;
@@ -84,7 +92,7 @@ void n64_log_flush(void)
     }
 #endif
     static int busy;
-    if (!log_sd || sd_used == 0 || busy)
+    if (!log_sd || sd_used == 0 || busy || (log_loading && !log_crash))
         return;
     busy = 1;
     FILE *f = fopen(LOG_SD_PATH, "a");
@@ -137,8 +145,21 @@ void __wrap_debug_assert_func_f(const char *file, int line, const char *func, co
     n64_log_flush();
     __real_debug_assert_func_f(file, line, func, failedexpr, "%s", m);
 }
+/* prueba AD2: sin SD (emulador) cada linea del registro sale tambien por ISViewer (ventana de mensajes del emulador) */
+static int emu_log;
+static char emu_line[512];
+static int emu_len;
 static void log_putc(char c)
 {
+    if (emu_log) {
+        if (c == '\n' || emu_len >= (int)sizeof emu_line - 2) {
+            emu_line[emu_len++] = '\n';
+            write(2, emu_line, (size_t)emu_len);
+            emu_len = 0;
+        }
+        if (c != '\n' && c != '\r')
+            emu_line[emu_len++] = c;
+    }
     if (log_sd) {
         if (sd_used < (int)sizeof sd_buf)
             sd_buf[sd_used++] = c;
@@ -205,6 +226,23 @@ void n64_paso(const char *fmt, ...)
     vsnprintf(t, sizeof t, fmt, ap);
     va_end(ap);
     n64_log("PASO %s (libre %d KiB)", t, n64_heap_free_kib());
+    /* prueba Z: en cargas y al guardar, a la SD como mucho cada 1,5 s (y siempre al empezar una carga):
+       MEDIDO prueba Y: congelado al entrar al portal y el registro sin nada de la carga */
+    if (!N64_RELEASE) {
+        static uint64_t last_paso_fl;
+        const uint64_t now = get_ticks_ms();
+        /* v1.0: MEDIDO (ED64 Plus, ROM damero con registro): congelado en la carga con la SD colgada en __ed_spi tras
+           escribir el registro. Durante la carga ya no se escribe nada; se vuelca todo al terminar. */
+        if (strstr(t, "carga: inicio"))
+            log_loading = 1;
+        const int ends = strstr(t, "carga: fin") != NULL || strstr(t, "juego en marcha") != NULL;
+        if (ends)
+            log_loading = 0;
+        if (!log_loading && (ends || now - last_paso_fl >= 1500)) {
+            last_paso_fl = now;
+            n64_log_flush();
+        }
+    }
     /* v0.9.8 rc4: ya no se vuelca a la SD en cada paso. MEDIDO (v0.9.6 pruebas 12-13): con cientos de
        escrituras del registro durante la carga la SD de la EverDrive se quedaba colgada; sin registro, no. */
 }
@@ -235,6 +273,8 @@ void n64_log_flush(void);
 static void log_screen(const char *title)
 {
     n64_log_flush();
+    if (N64_RELEASE && strstr(title, "arrancando") != NULL)
+        return; /* MJ21 (Vanar): en la version publicada no sale el texto de arranque: se queda la imagen de bienvenida */
     surface_t *d = display_get();
     graphics_fill_screen(d, graphics_make_color(0, 0, 50, 255));
     graphics_set_color(graphics_make_color(255, 255, 255, 255), 0);
@@ -287,7 +327,7 @@ static size_t mem_low = (size_t)-1; /* minimo de memoria libre visto */
    lo que queda detras: pantalla de carga (sus dos imagenes), capa de menus de 640x480 y bufer del
    guardado. Al soltarlas el anillo vuelve a ocupar el bloque entero. */
 #define BIG_BLOCK_SIZE (448u * 1024u)
-#define BIG_MAX 8
+#define BIG_MAX 32 /* prueba R: antes 8 (ahora tambien rescata reservas desde 4 KiB) */
 static uint8_t *big_block;
 static uint32_t big_top;                    /* bytes usados por los prestamos desde el principio */
 static uint32_t big_off[BIG_MAX], big_len[BIG_MAX];
@@ -308,7 +348,7 @@ void n64_panel_zone(int on) { panel_zone = on; }
 static uint8_t *cursor_reserve;
 static int cursor_reserve_used, cursor_zone;
 void n64_cursor_zone(int on) { cursor_zone = on; }
-static unsigned rescue_n; /* f2v94: reservas grandes salvadas por el bloque fijo */
+/* f2v94 (rescue_n declarado arriba): reservas grandes salvadas por el bloque fijo */
 static unsigned big_served, big_fallback;
 static void big_ring_changed(void);
 static int n64_largest_kib(void);
@@ -319,6 +359,32 @@ void n64_big_zone(int on)
     else if (big_zone_depth > 0)
         big_zone_depth--;
 }
+/* FPS13: los ultimos 72 KiB del bloque fijo son de la cache de bloques de la Lite mientras se juega (antes
+   dependia de que quedaran ~360 KiB libres en el heap: MEDIDO FPS12, 307 libres -> pelea con 144 KiB). Si un
+   prestamo del bloque fijo (capa de menus, guardado, pantalla de carga) necesita ese sitio, se devuelve al
+   momento y se vuelve a tomar cuando el prestamo se suelta. */
+#if N64_LITE
+#define LB_TAIL (4u * (16384u + 2048u))
+static int lb_tail_on, lb_tail_want;
+static unsigned lb_tail_lost, lb_tail_taken;
+static void lite_lb_tail_give(uint8_t *p, uint32_t n);
+static void lite_lb_tail_drop(void);
+static uint32_t big_end(void) { return BIG_BLOCK_SIZE - (lb_tail_on ? LB_TAIL : 0u); }
+static int lb_tail_try(void)
+{
+    if (!big_block || lb_tail_on || big_n >= BIG_MAX)
+        return lb_tail_on;
+    if (((big_top + 63u) & ~63u) + LB_TAIL + 96u * 1024u > BIG_BLOCK_SIZE)
+        return 0; /* el anillo del CEL se quedaria con menos de 96 KiB del bloque fijo */
+    lb_tail_on = 1;
+    lb_tail_taken++;
+    lite_lb_tail_give(big_block + BIG_BLOCK_SIZE - LB_TAIL, LB_TAIL);
+    big_ring_changed();
+    return 1;
+}
+#else
+static uint32_t big_end(void) { return BIG_BLOCK_SIZE; }
+#endif
 static int big_owns(const void *p)
 {
     return big_block && (const uint8_t *)p >= big_block && (const uint8_t *)p < big_block + BIG_BLOCK_SIZE;
@@ -330,6 +396,13 @@ static void *big_alloc(size_t n)
     uint32_t off = (big_top + 63u) & ~63u;
     if ((uint64_t)off + n > BIG_BLOCK_SIZE)
         return NULL;
+#if N64_LITE
+    if (lb_tail_on && (uint64_t)off + n + 96u * 1024u > big_end()) {
+        /* FPS13: el prestamo necesita la cola de la cache de bloques (o dejaria al CEL con menos de 96 KiB) */
+        lite_lb_tail_drop();
+        lb_tail_lost++;
+    }
+#endif
     big_off[big_n] = off;
     big_len[big_n] = (uint32_t)n;
     big_freed[big_n] = 0;
@@ -351,15 +424,21 @@ static void big_release(void *p)
     if (nt != big_top) {
         big_top = nt;
         big_ring_changed(); /* el anillo puede volver a crecer */
+#if N64_LITE
+        if (lb_tail_want && !lb_tail_on)
+            lb_tail_try(); /* FPS13: se vuelve a tomar la cola */
+#endif
     }
 }
 void *n64_big_alloc(size_t n) { return big_alloc(n); }
+void n64_rdp_sync(void);
+void n64_rdp_sync(void) { rspq_wait(); } /* FPS4: antes de soltar un bufer que el RDP pudo estar usando */
 /* v0.9.0 (solo DIAG): registro de las reservas de 1 KiB o mas que siguen vivas, con quien las pidio, para
    encontrar lo que trocea la memoria (MEDIDO: tras volver al menu varias veces quedaban 1646 KiB libres pero
    el hueco mas grande era de 171 KiB). n64_heap_dump() las escribe ordenadas por direccion. */
 #if !N64_RELEASE
 #define TRK_MAX 4000
-static struct { uint32_t p, n, ra1, ra2; } trk[TRK_MAX];
+static struct { uint32_t p, n, ra1, ra2, ra3; } trk[TRK_MAX];
 static int trk_n, trk_busy;
 void *__real_malloc(size_t n);
 void __real_free(void *p);
@@ -368,12 +447,13 @@ static void trk_add(void *p, size_t n)
     if (!p || n < 256 || trk_busy || trk_n >= TRK_MAX)
         return;
     trk_busy = 1;
-    void *bt[6];
-    int k = backtrace(bt, 6);
+    void *bt[7];
+    int k = backtrace(bt, 7);
     trk[trk_n].p = (uint32_t)(uintptr_t)p;
     trk[trk_n].n = (uint32_t)n;
     trk[trk_n].ra1 = k > 3 ? (uint32_t)(uintptr_t)bt[3] : 0;
     trk[trk_n].ra2 = k > 4 ? (uint32_t)(uintptr_t)bt[4] : 0;
+    trk[trk_n].ra3 = k > 5 ? (uint32_t)(uintptr_t)bt[5] : 0; /* prueba S: un nivel mas */
     trk_n++;
     trk_busy = 0;
 }
@@ -402,7 +482,7 @@ void n64_heap_dump(const char *tag)
     qsort(trk, (size_t)trk_n, sizeof trk[0], trk_cmp);
     n64_log("MEMORIA %s: libre %d KiB, hueco mas grande %d KiB, %d reservas de 256 B o mas vivas:", tag, heap_free_kib(), n64_largest_kib(), trk_n);
     for (int i = 0; i < trk_n; i++) {
-        n64_log("  %08lx %6lu B  %08lx %08lx", (unsigned long)trk[i].p, (unsigned long)trk[i].n, (unsigned long)trk[i].ra1, (unsigned long)trk[i].ra2);
+        n64_log("  %08lx %6lu B  %08lx %08lx %08lx", (unsigned long)trk[i].p, (unsigned long)trk[i].n, (unsigned long)trk[i].ra1, (unsigned long)trk[i].ra2, (unsigned long)trk[i].ra3);
         if ((i % 40) == 39)
             n64_log_flush();
     }
@@ -414,13 +494,100 @@ void n64_heap_dump(const char *tag)
 void n64_heap_dump(const char *tag);
 void n64_heap_dump(const char *tag) { (void)tag; }
 #endif
+
+/* prueba X: "piscina" de reservas pequenas (hasta 256 B). MEDIDO (prueba W, volcado en el menu): 1404 KiB libres
+   pero el hueco seguido mas grande de 172 KiB; entre las reservas grandes habia huecos de 313 y 389 KiB que en
+   realidad estan salpicados de reservas pequenas (cadenas, Lua, datos de monstruos...) que el diagnostico no ve.
+   Ahora las pequenas salen de una zona propia reservada al arrancar (abajo del todo), por tallas, y no trocean lo
+   demas. Si la zona se llena, van a la memoria normal como antes. */
+#define SP_SIZE (192u * 1024u) /* prueba AA: otra vez 192 (MEDIDO prueba Z: en la mazmorra 160 se llenaba) */
+#define SP_NCLS 8
+static const uint16_t sp_cls_size[SP_NCLS] = { 16, 32, 48, 64, 96, 128, 192, 256 };
+static uint8_t *sp_base;
+static uint32_t sp_top;               /* lo repartido por primera vez (crece) */
+static void *sp_free_list[SP_NCLS];   /* trozos devueltos, por talla */
+static uint32_t sp_live, sp_peak, sp_fallback, sp_n_live;
+extern void __malloc_lock(struct _reent *);
+extern void __malloc_unlock(struct _reent *);
+static int sp_owns(const void *p)
+{
+    return sp_base && (const uint8_t *)p >= sp_base && (const uint8_t *)p < sp_base + SP_SIZE;
+}
+static int sp_class(size_t n)
+{
+    for (int c = 0; c < SP_NCLS; c++)
+        if (n <= sp_cls_size[c])
+            return c;
+    return -1;
+}
+/* cada trozo lleva delante 8 bytes con su talla (la memoria de malloc va alineada a 8) */
+static void *sp_alloc(size_t n)
+{
+    const int c = sp_class(n ? n : 1);
+    if (c < 0 || !sp_base)
+        return NULL;
+    void *r = NULL;
+    __malloc_lock(_REENT);
+    if (sp_free_list[c]) {
+        uint8_t *h = (uint8_t *)sp_free_list[c];
+        sp_free_list[c] = *(void **)(h + 8);
+        r = h + 8;
+    } else {
+        const uint32_t need = 8u + sp_cls_size[c];
+        if (sp_top + need <= SP_SIZE) {
+            uint8_t *h = sp_base + sp_top;
+            *(uint32_t *)h = (uint32_t)c;
+            sp_top += need;
+            r = h + 8;
+        }
+    }
+    if (r) {
+        sp_live += sp_cls_size[c];
+        sp_n_live++;
+        if (sp_live > sp_peak)
+            sp_peak = sp_live;
+    }
+    __malloc_unlock(_REENT);
+    return r;
+}
+static size_t sp_size_of(const void *p)
+{
+    return sp_cls_size[*(const uint32_t *)((const uint8_t *)p - 8)];
+}
+static void sp_release(void *p)
+{
+    uint8_t *h = (uint8_t *)p - 8;
+    const uint32_t c = *(uint32_t *)h;
+    if (c >= SP_NCLS)
+        return;
+    __malloc_lock(_REENT);
+    *(void **)(h + 8) = sp_free_list[c];
+    sp_free_list[c] = h;
+    sp_live -= sp_cls_size[c];
+    sp_n_live--;
+    __malloc_unlock(_REENT);
+}
 /* v0.9.0: memalign tambien pasa por aqui (--wrap=memalign) para poder apuntarla en el diagnostico */
 void *__real_memalign(size_t a, size_t n);
 void *__wrap_memalign(size_t a, size_t n);
+static void *big_alloc(size_t n);
+static unsigned rescue_n;
+static uint32_t big_top;
 void *__wrap_memalign(size_t a, size_t n)
 {
     void *p = __real_memalign(a, n);
     trk_add(p, n);
+    /* prueba P: la cinematica de la victoria (tras matar a Diablo) pedia ~207 KiB con memalign y el heap estaba
+       troceado (libre 1351 KiB, hueco mas grande 162 KiB): "Out of memory" y pantalla azul. Igual que malloc,
+       ultimo recurso: el bloque fijo (alineado a 64) */
+    if (!p && n >= 4096 && a <= 64) { /* prueba R: antes solo desde 32 KiB */
+        p = big_alloc(n);
+        if (p) {
+            rescue_n++;
+            n64_log("memalign %u -> sin hueco en el heap: RESCATADO por el bloque fijo (ocupado %u KiB)", (unsigned)n,
+                (unsigned)(big_top / 1024));
+        }
+    }
     return p;
 }
 void __wrap_free(void *p)
@@ -437,13 +604,43 @@ void __wrap_free(void *p)
         big_release(p);
         return;
     }
+    if (p && sp_owns(p)) { /* prueba X */
+        sp_release(p);
+        return;
+    }
     trk_del(p);
     __real_free(p);
 }
 static unsigned mem_fail_n;
 static int big_alloc_log; /* se activa al entrar en partida (ver SDL_Flip) */
+static int lifeboat_busy, lifeboat_n; /* v1.0 salvavidas */
+static volatile int mon_frame_busy;    /* dentro de n64_mon_frame: no vaciar su cache */
+void n64_mon_cache_release(void);
+static int mon_extra_tried; /* memoria de mas para la cache de bloques ya pedida en este piso (FPS7/FPS13) */
+/* FPS3: si el suelo guardado (127 KiB) quedo en el bloque fijo, se suelta cuando otro lo necesita
+   (el bufer de guardar 320 KiB, la capa de menus 301 KiB). Antes: al guardar no cabia -> pantalla negra. */
+extern int n64_floor_release(void);
+extern const void *n64_floor_ptr(void);
+static void *big_alloc_floor(size_t n)
+{
+    void *q = big_alloc(n);
+    if (!q && !lifeboat_busy) {
+        const void *fp = n64_floor_ptr();
+        if (fp && big_owns((void *)fp) && n64_floor_release()) {
+            q = big_alloc(n);
+            n64_log("bloque fijo: suelo guardado soltado para %u bytes, %s", (unsigned)n, q ? "ahora SI cabe" : "sigue sin caber");
+        }
+    }
+    return q;
+}
 void *__wrap_malloc(size_t n)
 {
+    if (n <= 256 && sp_base) { /* prueba X: las pequenas a su zona */
+        void *q = sp_alloc(n);
+        if (q)
+            return q;
+        sp_fallback++;
+    }
     if (panel_zone && panel_reserve && !panel_reserve_used && n >= 65536 && n <= PANEL_RESERVE) { /* solo los pixeles, no la cabecera */
         panel_reserve_used = 1;
         return panel_reserve;
@@ -453,7 +650,7 @@ void *__wrap_malloc(size_t n)
         return cursor_reserve;
     }
     if (big_zone_depth > 0 && n >= 32768) {
-        void *q = big_alloc(n);
+        void *q = big_alloc_floor(n);
         if (q) {
             if (big_alloc_log)
                 n64_log("malloc %u -> bloque fijo (ocupado %u de %u KiB)", (unsigned)n, (unsigned)(big_top / 1024), (unsigned)(BIG_BLOCK_SIZE / 1024));
@@ -463,15 +660,43 @@ void *__wrap_malloc(size_t n)
     }
     void *p = __real_malloc(n);
     trk_add(p, n);
-    if (!p && n >= 32768) {
-        /* f2v94: ultimo recurso antes de std::bad_alloc: el bloque fijo, si tiene sitio */
-        p = big_alloc(n);
+    if (!p && n >= 4096) {
+        /* f2v94: ultimo recurso antes de std::bad_alloc: el bloque fijo, si tiene sitio.
+           prueba R: antes solo desde 32 KiB; al morir contra Diablo se pidieron 30339 bytes con 177 KiB libres
+           pero el hueco seguido mas grande de 15 KiB -> std::bad_alloc y pantalla negra */
+        p = big_alloc_floor(n);
         if (p) {
             rescue_n++;
             n64_log("malloc %u -> sin hueco en el heap: RESCATADO por el bloque fijo (ocupado %u de %u KiB)", (unsigned)n,
                 (unsigned)(big_top / 1024), (unsigned)(BIG_BLOCK_SIZE / 1024));
             return p;
         }
+    }
+    if (!p && n && !lifeboat_busy && !mon_frame_busy) {
+        /* v1.0 salvavidas: sin hueco ni en el heap ni en el bloque fijo -> vaciar la cache de monstruos (memoria
+           normal, se vuelve a llenar sola desde la ROM y la dibuja la CPU, no el RDP) y reintentar, en vez de
+           quedarse sin memoria. Se cambia un posible cuelgue por un tiron. */
+        lifeboat_busy = 1;
+        /* FPS2: primero el suelo guardado (127 KiB, se rehace solo); si no basta, la cache de monstruos */
+        {
+            if (n64_floor_release()) {
+                p = __real_malloc(n);
+                if (!p && n >= 4096)
+                    p = big_alloc(n); /* FPS3: el suelo pudo estar en el bloque fijo */
+                n64_log("malloc %u -> SALVAVIDAS: suelo guardado soltado, %s (libre %d KiB)", (unsigned)n, p ? "ahora SI cabe" : "sigue sin caber", n64_heap_free_kib());
+            }
+        }
+        if (!p) {
+            n64_mon_cache_release();
+            mon_extra_tried = 1; /* no volver a pedir memoria de mas hasta el proximo piso */
+            p = __real_malloc(n);
+            n64_log("malloc %u -> SALVAVIDAS: cache de monstruos vaciada, %s (libre %d KiB, hueco mas grande %d KiB)",
+                (unsigned)n, p ? "ahora SI cabe" : "sigue sin caber", n64_heap_free_kib(), n64_largest_kib());
+        }
+        if (p && !big_owns(p))
+            trk_add(p, n);
+        lifeboat_busy = 0;
+        lifeboat_n++;
     }
     if (!N64_RELEASE && n >= 65536 && big_alloc_log) {
         static int in_log;
@@ -492,6 +717,14 @@ void *__wrap_malloc(size_t n)
     if (!p && n) {
         heap_stats_t hs;
         sys_get_heap_stats(&hs);
+        if (mem_fail_n < 8) { /* prueba X: quien lo pidio, siempre */
+            void *bt[8];
+            int k = backtrace(bt, 8);
+            n64_log("FALLO malloc %u, pila %08lx %08lx %08lx %08lx %08lx %08lx", (unsigned)n,
+                (unsigned long)(k > 2 ? (uintptr_t)bt[2] : 0), (unsigned long)(k > 3 ? (uintptr_t)bt[3] : 0),
+                (unsigned long)(k > 4 ? (uintptr_t)bt[4] : 0), (unsigned long)(k > 5 ? (uintptr_t)bt[5] : 0),
+                (unsigned long)(k > 6 ? (uintptr_t)bt[6] : 0), (unsigned long)(k > 7 ? (uintptr_t)bt[7] : 0));
+        }
         if (mem_fail_n++ < 8)
             n64_log("SIN MEMORIA: pedidos %u bytes, libres %d KiB, hueco seguido mas grande %d KiB (bloque fijo ocupado %u KiB)",
                 (unsigned)n, (hs.total - hs.used) / 1024, n64_largest_kib(), (unsigned)(big_top / 1024));
@@ -502,6 +735,27 @@ void *__wrap_malloc(size_t n)
 void *__real_realloc(void *p, size_t n);
 void *__wrap_realloc(void *p, size_t n)
 {
+    if (p && sp_owns(p)) { /* prueba X */
+        const size_t old = sp_size_of(p);
+        if (n == 0) {
+            sp_release(p);
+            return NULL;
+        }
+        if (n <= old)
+            return p;
+        void *q = __wrap_malloc(n);
+        if (q) {
+            memcpy(q, p, old);
+            sp_release(p);
+        }
+        return q;
+    }
+    if (!p && n <= 256 && n && sp_base) { /* Lua pide con realloc(NULL, n) */
+        void *q = sp_alloc(n);
+        if (q)
+            return q;
+        sp_fallback++;
+    }
     if (p && p == (void *)cursor_reserve) { /* f2v94: no deberia pasar */
         void *q = __real_malloc(n);
         if (q) {
@@ -586,7 +840,27 @@ static int heap_free_kib(void)
 #include <ioctl.h>
 #include <fat.h>
 extern int cart_card_rd_cart(uint32_t cart, uint32_t lba, uint32_t count);
-#define CELS_CART 0x12000000u          /* misma zona que la prueba v4, que salio bien */
+#if N64_LITE
+/* Lite: la memoria del cartucho ES la ROM del juego. Copiar ahi desde la SD la estropearia: prohibido. */
+static int lite_no_cart_write(uint32_t cart, uint32_t lba, uint32_t count)
+{
+    /* prueba F: solo se deja la zona de paso de la SD (DISK_CART, 64 KiB en 0x13FF0000), que queda DETRAS
+       del final de la ROM (make_z64_lite.sh comprueba que la ROM no llega ahi). Asi las lecturas de la SD
+       usan el camino rapido como en la v0.9.8; el lento (byte a byte) se colgaba en el EverDrive. */
+    /* MJ27: en la Lite la zona va en 0x13FD0000: los ultimos 128 KiB (0x13FE0000..) son la FlashRAM que imita
+       la ED64 Plus (MEDIDO en su .fla: el banco 2 empezaba con sectores de carpetas de la SD) */
+    if (cart >= 0x13FD0000u && cart + count * 512u <= 0x13FE0000u)
+        return (cart_card_rd_cart)(cart, lba, count);
+    static int said;
+    if (!said++)
+        n64_log("LITE: intento de escribir en el cartucho (%08lx, lba %lu, %lu) BLOQUEADO", (unsigned long)cart,
+            (unsigned long)lba, (unsigned long)count);
+    return -1;
+}
+#define cart_card_rd_cart(a, b, c) lite_no_cart_write((a), (b), (c))
+#endif
+static uint32_t cels_cart = 0x12000000u; /* Lite: direccion del CEL preparado dentro de la ROM */
+#define CELS_CART cels_cart          /* misma zona que la prueba v4, que salio bien */
 /* Cache de trozos en anillo (f2v20): los trozos se guardan seguidos en un buffer circular,
    cada uno ocupa solo lo que mide (la mayoria 512 bytes). Antes eran 256 huecos de 1280 bytes
    y no cabia lo que se ve en una pantalla (unos 490 trozos): casi todo era fallo. */
@@ -641,6 +915,22 @@ static void *wbs_px[2];
 static rspq_block_t *panel_block;
 static int pb_idx = -1, pb_w, pb_h, pb_dw, pb_dh;
 static void *pb_px;
+/* ME1 (2026-12-13): dibuja la superficie s (CI8 con paleta) en tiras de 2 filas (se carga una tercera para el
+   filtro), como la capa de textos (f2v59). MEDIDO en el volcado de memoria de la SR6: los bloques de
+   rdpq_tex_blit del mundo (uno por imagen) y del panel ocupaban unos 240 KiB entre los dos (bufer que se dobla
+   hasta 32 KiB + cadenas del rspq). En tiras ocupan bastante menos. */
+static void rdp_blit_strips(const surface_t *s, int sx0, int sy0, int sw, int sh, float dx, float dy, float scx, float scy)
+{
+    const int sx1 = sx0 + sw, sy1 = sy0 + sh;
+    const int lx1 = sx1 + 1 <= (int)s->width ? sx1 + 1 : sx1; /* una columna mas para el filtro si la hay */
+    for (int t = sy0; t < sy1; t += 2) {
+        const int t2 = t + 2 > sy1 ? sy1 : t + 2;
+        const int t1 = t + 3 > (int)s->height ? (int)s->height : t + 3;
+        rdpq_tex_upload_sub(TILE0, s, NULL, sx0, t, lx1, t1);
+        rdpq_texture_rectangle_scaled(TILE0, dx, dy + (float)(t - sy0) * scy, dx + (float)sw * scx, dy + (float)(t2 - sy0) * scy,
+            (float)sx0, (float)t, (float)sx1, (float)t2);
+    }
+}
 static void rdp_blocks_free(void)
 {
     if (world_blocks[0] || world_blocks[1] || panel_block)
@@ -678,7 +968,8 @@ void n64_cel_cache_release(void)
 }
 /* f2v22: medidas de tiempo por fotograma (microsegundos acumulados) */
 static unsigned cart_us_acc, sleep_us_acc, logic_us_acc, view_us_acc, blit_us_acc, floor_us_acc, content_us_acc;
-static unsigned prof_acc[40]; /* f2v43: partes de la logica (ver diablo.cpp) */
+static unsigned prof_acc[64]; /* f2v43: partes de la logica (ver diablo.cpp) */
+static unsigned sec_acc[64]; /* FPS1: lo mismo, pero por segundo */
 void n64_prof_add(int which, unsigned us)
 {
     switch (which) {
@@ -688,10 +979,12 @@ void n64_prof_add(int which, unsigned us)
     case 3: floor_us_acc += us; break; /* DrawFloor (suelo) */
     case 4: content_us_acc += us; break; /* DrawTileContent (paredes, objetos, personajes) */
     default:
-        if (which >= 5 && which < 40)
+        if (which >= 5 && which < 64)
             prof_acc[which] += us;
         break;
     }
+    if (which >= 0 && which < 64)
+        sec_acc[which] += us;
 }
 unsigned n64_us(void) { return (unsigned)TICKS_TO_US(get_ticks()); }
 static FILE *prep_f;
@@ -709,6 +1002,11 @@ static void cart_read(void *buf, uint32_t addr, uint32_t len)
     dma_read(buf, addr, len);
     cart_us_acc += (unsigned)TICKS_TO_US((uint32_t)get_ticks() - t0);
 }
+#if N64_LITE
+#include "lite_n64.inc"
+#include "mpk_n64.inc" /* prueba AD: Memory Pak sin SD */
+#endif
+#include "splash_n64.inc" /* MJ21: pantalla de arranque con el Expansion Pak y el Controller Pak (clasica v1.0: tambien) */
 
 static void cel_cache_reset(void)
 {
@@ -720,6 +1018,40 @@ static void cel_cache_reset(void)
 /* nombre del archivo preparado: "levels\towndata\town.cel" -> sd:/devilutionx/n64/levels_towndata_town.cel.n64 */
 int n64_prepared_cel_begin(const char *celPath, uint32_t *frameCount, uint32_t *tableSize, char *err, uint32_t errLen)
 {
+#if N64_LITE
+    {
+        /* "levels\towndata\town.cel" -> n64/levels_towndata_town.cel.n64 (sin comprimir en la ROM) */
+        char nm[160];
+        snprintf(nm, sizeof nm, "n64/%s.n64", celPath ? celPath : "?");
+        for (char *q = nm + 4; *q; q++)
+            if (*q == '\\' || *q == '/')
+                *q = '_';
+        const char *use = strncmp(nm + 4, "nlevels_", 8) == 0 ? NULL : nm;
+        char alt[160];
+        if (!use) { /* el pueblo esta una sola vez, como levels_ */
+            snprintf(alt, sizeof alt, "n64/%s", nm + 5);
+            use = alt;
+        }
+        uint32_t sz = 0;
+        const uint32_t a = lite_rom_addr(use, &sz);
+        if (!a || sz < 8) {
+            snprintf(err, errLen, "Falta en la ROM el CEL preparado:\n%s", use);
+            return 0;
+        }
+        uint32_t count = 0;
+        rom_read(&count, a, 4);
+        count = __builtin_bswap32(count);
+        *frameCount = count;
+        *tableSize = (count + 2) * 4;
+        prep_size = sz;
+        cels_cart = a;
+        n64_log("CEL de la ROM: %s (%u KiB, %u trozos) en %08lx", use, (unsigned)(sz / 1024), (unsigned)count, (unsigned long)a);
+        /* prueba T: en la Lite se volvia antes de esta linea (mas abajo) y nunca se activaba: sin el volcado de la
+           prueba S, sin el detector de pantalla negra ni las reservas grandes en el registro */
+        big_alloc_log = 1;
+        return 1;
+    }
+#endif
     char name[160];
     snprintf(name, sizeof name, "sd:/devilutionx/n64/%s.n64", celPath ? celPath : "?");
     for (char *q = name + strlen("sd:/devilutionx/n64/"); *q; q++)
@@ -781,6 +1113,12 @@ static uint32_t fnv32(const uint8_t *p, uint32_t n)
 
 int n64_prepared_cel_finish(void *table, uint32_t tableSize, char *err, uint32_t errLen)
 {
+#if N64_LITE
+    (void)err; (void)errLen;
+    rom_read(table, cels_cart, tableSize);
+    cel_cache_reset();
+    return 1;
+#endif
     uint64_t t0 = get_ticks_ms();
     fseek(prep_f, 0, SEEK_SET);
     if (fread(table, 1, tableSize, prep_f) != tableSize) {
@@ -869,14 +1207,15 @@ const uint8_t *n64_cel_frame(uint32_t frame, uint32_t offset, uint32_t size)
         uint32_t from = (big_top + 63u) & ~63u;
         cel_cache = NULL;
         cel_seg2_size = 0;
-        if (big_block && from + 16384u <= BIG_BLOCK_SIZE) {
+        if (big_block && from + 16384u <= big_end()) {
             cel_cache = big_block + from;
-            cel_seg2_size = (BIG_BLOCK_SIZE - from) & ~15u;
+            cel_seg2_size = (big_end() - from) & ~15u; /* FPS13: sin la cola de la cache de bloques */
         }
         CEL_ARENA = cel_seg1_size + cel_seg2_size;
         cel_cache_reset();
-        n64_log("cache de CEL en anillo: %u KiB (%u sobrantes de la pantalla + %u del bloque fijo, prestados %u); libre %d KiB",
-            (unsigned)(CEL_ARENA / 1024), (unsigned)(cel_seg1_size / 1024), (unsigned)(cel_seg2_size / 1024), (unsigned)(big_top / 1024), heap_free_kib());
+        n64_log("cache de CEL en anillo: %u KiB (%u sobrantes de la pantalla + %u del bloque fijo, prestados %u, para bloques %u); libre %d KiB",
+            (unsigned)(CEL_ARENA / 1024), (unsigned)(cel_seg1_size / 1024), (unsigned)(cel_seg2_size / 1024), (unsigned)(big_top / 1024),
+            (unsigned)((BIG_BLOCK_SIZE - big_end()) / 1024), heap_free_kib());
     }
     /* el cartucho se lee en bloques alineados a 8 bytes */
     uint32_t base = offset & ~7u;
@@ -1086,10 +1425,62 @@ static void *pump_last_ra;
 static unsigned pump_gaps_logged;
 static int music_playing_now(void);
 static void rumble_apply(void);
+#if N64_LITE
+/* prueba D: aun esperando la ROM antes de cada orden a la SD, se colgaba. Al esperar, el hilo del motor
+   cede el turno y el hilo principal rellenaba el sonido leyendo la ROM en mitad de la orden a la SD.
+   Candado del cartucho: la SD lo coge entero; el sonido solo lee la ROM si esta libre. */
+static unsigned pump_skipped_sd;
+static void lsfx_stats(int *n, unsigned *kib);
+/* prueba M: diagnostico del sonido. Cada corte (todos los trozos vacios) y cada MARCA (L+R+Z) se
+   apunta con su hora y los ultimos efectos que empezaron a sonar; se escribe con la linea "sonido:"
+   (no se escribe en la SD desde el relleno del sonido) */
+#define SNDEV_MAX 16
+typedef struct {
+    uint32_t ms, gap_ms;
+    uint8_t marca, nbuf;
+    char ult[3][28];
+    int32_t mus_ms; /* prueba N: por donde iba la musica (-1 = no sonaba) */
+} sndev_t;
+static int lite_mus_rate;
+static char lite_mus_name[24];
+static sndev_t sndev[SNDEV_MAX];
+static unsigned sndev_n, sndev_lost;
+static char sfx_last[8][28];
+static uint32_t sfx_last_ms[8];
+static unsigned sfx_last_i;
+static void sndev_add(int marca, uint32_t gap_ms, int nbuf)
+{
+    if (sndev_n >= SNDEV_MAX) {
+        sndev_lost++;
+        return;
+    }
+    sndev_t *e = &sndev[sndev_n++];
+    e->ms = (uint32_t)get_ticks_ms();
+    e->gap_ms = gap_ms;
+    e->marca = (uint8_t)marca;
+    e->nbuf = (uint8_t)nbuf;
+    e->mus_ms = (lite_mus_rate > 0 && mixer_ch_playing(MUSIC_CH)) ? (int32_t)(mixer_ch_get_pos(MUSIC_CH) * 1000.0 / lite_mus_rate) : -1;
+    for (int k = 0; k < 3; k++) {
+        const unsigned i = (sfx_last_i + 8 - 1 - k) & 7;
+        if (sfx_last[i][0])
+            snprintf(e->ult[k], sizeof e->ult[k], "%.18s@%u", sfx_last[i], (unsigned)(e->ms - sfx_last_ms[i]));
+        else
+            e->ult[k][0] = 0;
+    }
+} /* el candado pi_mtx esta en lite_n64.inc */
+static unsigned snd_poll_us, snd_bufs, snd_empty;
+static int snd_nbuf_max;
+#endif
 __attribute__((noinline)) static void audio_pump_at(void *ra)
 {
     if (!audio_ready)
         return;
+#if N64_LITE
+    if (pi_mtx_ok && !kmutex_try_lock(&pi_mtx, 0)) {
+        pump_skipped_sd++;
+        return;
+    }
+#endif
     rumble_apply(); /* v0.9.0: tambien durante lecturas largas */
     uint32_t t0 = (uint32_t)get_ticks();
     if (pump_last_ticks && music_playing_now()) {
@@ -1100,7 +1491,32 @@ __attribute__((noinline)) static void audio_pump_at(void *ra)
                 (unsigned long)(uintptr_t)pump_last_ra, (unsigned long)(uintptr_t)ra);
         }
     }
+#if N64_LITE
+    {
+        /* prueba J: medir el sonido. Se rellena a mano (igual que mixer_try_play) contando cuantos trozos
+           estaban vacios en cada relleno: si estaban TODOS, el sonido se quedo sin nada que tocar (corte). */
+        int n = 0;
+        uint32_t tp = (uint32_t)get_ticks();
+        while (audio_can_write()) {
+            short *buf = audio_write_begin();
+            mixer_poll(buf, audio_get_buffer_length());
+            audio_write_end();
+            n++;
+        }
+        snd_poll_us += (unsigned)TICKS_TO_US((uint32_t)get_ticks() - tp);
+        snd_bufs += (unsigned)n;
+        if (n > snd_nbuf_max)
+            snd_nbuf_max = n;
+        if (n > 0 && n >= snd_nbuf_max && snd_nbuf_max >= 3) {
+            snd_empty++;
+            sndev_add(0, pump_last_ticks ? (uint32_t)TICKS_TO_MS(tp - pump_last_ticks) : 0, n);
+        }
+    }
+    if (pi_mtx_ok)
+        kmutex_unlock(&pi_mtx);
+#else
     mixer_try_play();
+#endif
     pump_last_ticks = (uint32_t)get_ticks();
     pump_last_ra = ra;
     pump_us_acc += (unsigned)TICKS_TO_US(pump_last_ticks - t0);
@@ -1131,7 +1547,11 @@ static unsigned fast_reads, fast_kib, fast_fail;
    pequenas). libcart en el ED64 lee cada sector byte a byte con la CPU (~145 KB/s). Aqui se envuelve
    cart_card_rd_dram: el cartucho copia los sectores a una zona suya (DMA propio) y de ahi pasan a
    la RAM por PI. Al arrancar se comprueba con unos sectores que da lo mismo que la forma normal. */
+#if N64_LITE
+#define DISK_CART 0x13FD0000u          /* MJ27: 64 KiB justo antes de la FlashRAM imitada (0x13FE0000..0x14000000) */
+#else
 #define DISK_CART 0x13FF0000u          /* 64 KiB al final de la memoria del cartucho */
+#endif
 static int disk_fast_ok = 0;
 static unsigned disk_fast_sect, disk_slow_sect;
 int __real_cart_card_rd_dram(void *dram, uint32_t lba, uint32_t count);
@@ -1154,6 +1574,27 @@ static int disk_rd_fast(void *dram, uint32_t lba, uint32_t count)
 int __wrap_cart_card_rd_dram(void *dram, uint32_t lba, uint32_t count)
 {
     audio_pump_soon(__builtin_return_address(0)); /* f2v88 */
+#if N64_LITE
+    /* prueba C: cuelgue en ed_card_rd_dram (__ed_spi) al entrar en Single Player. La musica wav64 deja
+       lecturas de la ROM encargadas que libdragon lanza sola; si una arranca en mitad de una orden a la
+       SD, el EverDrive se bloquea. Antes de hablar con la SD se espera a que terminen todas. */
+#endif
+#if N64_LITE
+    if (pi_mtx_ok)
+        kmutex_lock(&pi_mtx);
+    dma_wait();
+    int r = -1;
+    if (disk_fast_ok && (((uintptr_t)dram) & 1) == 0 && disk_rd_fast(dram, lba, count) == 0) {
+        disk_fast_sect += count;
+        r = 0;
+    } else {
+        disk_slow_sect += count;
+        r = __real_cart_card_rd_dram(dram, lba, count);
+    }
+    if (pi_mtx_ok)
+        kmutex_unlock(&pi_mtx);
+    return r;
+#endif
     if (disk_fast_ok && (((uintptr_t)dram) & 1) == 0) {
         if (disk_rd_fast(dram, lba, count) == 0) {
             disk_fast_sect += count;
@@ -1163,6 +1604,46 @@ int __wrap_cart_card_rd_dram(void *dram, uint32_t lba, uint32_t count)
     disk_slow_sect += count;
     return __real_cart_card_rd_dram(dram, lba, count);
 }
+#if N64_LITE
+int __real_cart_card_wr_dram(const void *dram, uint32_t lba, uint32_t count);
+int __wrap_cart_card_wr_dram(const void *dram, uint32_t lba, uint32_t count);
+int __wrap_cart_card_wr_dram(const void *dram, uint32_t lba, uint32_t count)
+{
+    if (pi_mtx_ok)
+        kmutex_lock(&pi_mtx);
+    dma_wait(); /* lo mismo al escribir (partidas, registro) */
+    const int r = __real_cart_card_wr_dram(dram, lba, count);
+    if (pi_mtx_ok)
+        kmutex_unlock(&pi_mtx);
+    return r;
+}
+#else
+/* Clasica v1.0: el enlace lo envuelve igual; sin candado del PI */
+int __real_cart_card_wr_dram(const void *dram, uint32_t lba, uint32_t count);
+int __wrap_cart_card_wr_dram(const void *dram, uint32_t lba, uint32_t count);
+int __wrap_cart_card_wr_dram(const void *dram, uint32_t lba, uint32_t count)
+{
+    dma_wait();
+    return __real_cart_card_wr_dram(dram, lba, count);
+}
+/* Clasica v1.0: las partidas van siempre a la SD (sd:/devilutionx/saves); sin Memory Pak ni FlashRAM */
+int n64_mpk_mode(void);
+int n64_mpk_mode(void) { return 0; }
+void n64_mpk_sync(void);
+void n64_mpk_sync(void) {}
+int n64_save_store(void);
+int n64_save_store(void) { return 0; }
+int n64_save_has_flash(void);
+int n64_save_has_flash(void) { return 0; }
+int n64_save_has_cpak(void);
+int n64_save_has_cpak(void) { return 0; }
+int n64_save_full(void);
+int n64_save_full(void) { return 0; }
+int n64_save_set_store(int s);
+int n64_save_set_store(int s) { (void)s; return 0; }
+int n64_save_copy_hero(int num, int *outnum);
+int n64_save_copy_hero(int num, int *outnum) { (void)num; (void)outnum; return 0; }
+#endif
 /* se llama una vez montada la SD */
 void n64_disk_fast_test(void);
 void n64_disk_fast_test(void)
@@ -1293,6 +1774,12 @@ FILE *__wrap_fopen(const char *path, const char *mode)
     audio_pump_soon(__builtin_return_address(0)); /* f2v88 */
     uint64_t t0 = get_ticks_ms();
     FILE *f = __real_fopen(path, mode);
+#if N64_LITE
+    /* Lite: sin bufer de stdio, para que el motor lea el archivo entero de una vez y se descomprima
+       directamente en su memoria (con bufer, newlib leeria a trozos de 1 KiB) */
+    if (f && path && strncmp(path, "lite:", 5) == 0)
+        setvbuf(f, NULL, _IONBF, 0);
+#endif
     audio_pump_soon(__builtin_return_address(0));
     unsigned ms = (unsigned)(get_ticks_ms() - t0);
     if (!N64_RELEASE && ms >= 100 && slow_logged < 300) {
@@ -1303,8 +1790,37 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 }
 
 static size_t wrap_fread2(void *ptr, size_t size, size_t n, FILE *f);
+size_t __real_fwrite(const void *ptr, size_t size, size_t n, FILE *f);
+size_t __wrap_fwrite(const void *ptr, size_t size, size_t n, FILE *f);
+/* prueba AH: el motor escribe "game" de una vez (SaveWriter::WriteFile); si va al Memory Pak se comprime
+   desde su propio bufer (sin otra copia de 230 KB) */
+size_t __wrap_fwrite(const void *ptr, size_t size, size_t n, FILE *f)
+{
+#if N64_LITE
+    if (size && n) {
+        mpk_fh_t *h = mpk_fh_of(f);
+        if (h && h->zgame && h->pos == 0 && f->_p == f->_bf._base)
+            return mpk_game_write(h, (uint8_t *)ptr, (uint32_t)(size * n)) ? n : 0;
+    }
+#endif
+    return __real_fwrite(ptr, size, n, f);
+}
 size_t __wrap_fread(void *ptr, size_t size, size_t n, FILE *f)
 {
+#if N64_LITE
+    if (size && n) {
+        /* prueba AH: "game" comprimido del Memory Pak: se descomprime directamente en el bufer del motor */
+        mpk_fh_t *h = mpk_fh_of(f);
+        if (h && h->n && h->n->z && !h->zgame) {
+            if (h->pos != 0 || f->_r != 0) {
+                n64_log("Memory Pak: fread de game a mitad (pos %u): NO SE PUEDE", (unsigned)h->pos);
+                return 0;
+            }
+            const int got = mpk_game_read(h, (uint8_t *)ptr, (uint32_t)(size * n));
+            return got > 0 ? (size_t)got / size : 0;
+        }
+    }
+#endif
     uint64_t t0 = get_ticks_ms();
     unsigned fr0 = fast_reads;
     size_t r = wrap_fread2(ptr, size, n, f);
@@ -1318,6 +1834,10 @@ size_t __wrap_fread(void *ptr, size_t size, size_t n, FILE *f)
 
 static size_t wrap_fread2(void *ptr, size_t size, size_t n, FILE *f)
 {
+#if N64_LITE
+    /* Lite: la ROM es rapida; sin trocear (trocear obligaria a descomprimir en memoria aparte) */
+    return __real_fread(ptr, size, n, f);
+#endif
     size_t total = size * n;
     if (size != 0 && total >= 16384) {
         size_t got = fast_fread((uint8_t *)ptr, total, f);
@@ -1357,8 +1877,75 @@ void n64_music_volume(int volume, int muted)
         mixer_ch_set_vol(MUSIC_CH, g, g);
 }
 
+#if N64_LITE
+void n64_music_stop(void);
+static wav64_t *lite_mus;
+static void lite_music_close(void)
+{
+    if (lite_mus) {
+        if (audio_ready)
+            mixer_ch_stop(MUSIC_CH);
+        wav64_close(lite_mus);
+        lite_mus = NULL;
+    }
+}
+/* "music\\dtowne.wav" -> rom:/diabdat/music/dtowne.wav ; "cine\\diablo1.wav" -> rom:/n64/cine/diablo1.wav64 */
+static void lite_music_start(const char *path)
+{
+    if (!audio_ready || !path)
+        return;
+    if ((music_playing || music_pending) && lite_mus && strcmp(path, music_cur) == 0)
+        return;
+    n64_music_stop();
+    char rel[128], rp[160];
+    lite_norm(path, rel, sizeof rel);
+    const int cine = strncmp(rel, "cine/", 5) == 0;
+    if (cine) {
+        char *dot = strrchr(rel, '.');
+        if (dot)
+            *dot = 0;
+        snprintf(rp, sizeof rp, "n64/%s.wav64", rel);
+    } else {
+        snprintf(rp, sizeof rp, "diabdat/%s", rel);
+    }
+    if (!dfs_rom_addr(rp)) {
+        n64_log("musica: falta en la ROM %s", rp);
+        return;
+    }
+    char full[168];
+    snprintf(full, sizeof full, "rom:/%s", rp);
+    lite_mus = wav64_load(full, &(wav64_loadparms_t){ .streaming_mode = WAV64_STREAMING_FULL });
+    if (!lite_mus) {
+        n64_log("musica: no se pudo abrir %s", full);
+        return;
+    }
+    wav64_set_loop(lite_mus, !cine);
+    snprintf(music_cur, sizeof music_cur, "%s", path);
+    lite_mus_rate = (int)lite_mus->wave.frequency;
+    {
+        const char *b = strrchr(full, '/');
+        snprintf(lite_mus_name, sizeof lite_mus_name, "%.20s", b ? b + 1 : full);
+    }
+    if (music_held) {
+        music_pending = 1;
+        n64_log("musica: %s preparada, sonara al acabar la carga", full);
+        return;
+    }
+    mixer_fix_limits(MUSIC_CH);
+    wav64_play(lite_mus, MUSIC_CH);
+    mixer_ch_set_vol(MUSIC_CH, music_gain, music_gain);
+    music_playing = 1;
+    n64_log("musica: %s (%.0f Hz, %d voces)", full, (double)lite_mus->wave.frequency, lite_mus->wave.channels);
+}
+#endif
 void n64_music_stop(void)
 {
+#if N64_LITE
+    lite_music_close();
+    music_playing = 0;
+    music_pending = 0;
+    return;
+#endif
     if (audio_ready && music_playing)
         mixer_ch_stop(MUSIC_CH);
     music_playing = 0;
@@ -1398,6 +1985,10 @@ static uint16_t rd16le(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8))
 
 void n64_music_start(const char *path)
 {
+#if N64_LITE
+    lite_music_start(path);
+    return;
+#endif
     if (!audio_ready || !path)
         return;
     if (music_playing && strcmp(path, music_cur) == 0)
@@ -1560,6 +2151,16 @@ void n64_music_hold(int on)
         return;
     }
     music_held = 0;
+#if N64_LITE
+    if (music_pending && audio_ready && lite_mus) {
+        mixer_fix_limits(MUSIC_CH);
+        wav64_play(lite_mus, MUSIC_CH);
+        mixer_ch_set_vol(MUSIC_CH, music_gain, music_gain);
+        music_playing = 1;
+    }
+    music_pending = 0;
+    return;
+#endif
     if (music_pending && audio_ready && music_wave.read) {
         mixer_fix_limits(MUSIC_CH);
         mixer_ch_play(MUSIC_CH, &music_wave);
@@ -1594,6 +2195,36 @@ static void rumble_set(int on)
     }
     joypad_set_rumble_active(JOYPAD_PORT_1, on != 0);
     rumble_on = on;
+}
+/* Multijugador local (prueba MJ1): mando 2. Devuelve 0 si no esta enchufado. Bits como poll_pad:
+   0 A,1 B,2 Z,3 START,4..7 cruceta (arriba, abajo, izquierda, derecha),10 L,11 R,12..15 C. */
+int n64_pad2_read(int *sx, int *sy, unsigned *bits);
+int n64_pad2_read(int *sx, int *sy, unsigned *bits)
+{
+    if (!joypad_is_connected(JOYPAD_PORT_2))
+        return 0;
+    const joypad_inputs_t in = joypad_get_inputs(JOYPAD_PORT_2);
+    unsigned b = 0;
+    if (in.btn.a) b |= 1u << 0;
+    if (in.btn.b) b |= 1u << 1;
+    if (in.btn.z) b |= 1u << 2;
+    if (in.btn.start) b |= 1u << 3;
+    if (in.btn.d_up) b |= 1u << 4;
+    if (in.btn.d_down) b |= 1u << 5;
+    if (in.btn.d_left) b |= 1u << 6;
+    if (in.btn.d_right) b |= 1u << 7;
+    if (in.btn.l) b |= 1u << 10;
+    if (in.btn.r) b |= 1u << 11;
+    if (in.btn.c_up) b |= 1u << 12;
+    if (in.btn.c_down) b |= 1u << 13;
+    if (in.btn.c_left) b |= 1u << 14;
+    if (in.btn.c_right) b |= 1u << 15;
+    /* MJ6: como el jugador 1, se anda con la palanca (la cruceta queda para los paneles) */
+    int x = in.stick_x, y = in.stick_y;
+    *sx = x;
+    *sy = y;
+    *bits = b;
+    return 1;
 }
 void n64_rumble_hit(int pct);
 void n64_rumble_hit(int pct)
@@ -2232,6 +2863,15 @@ void n64_infotext_set(const char *text, int r, int g, int b)
     itx_b = b;
     itx_show = itx_text[0] != 0;
 }
+/* MJ2: HUD de dos jugadores: vida, mana y experiencia de cada uno (permil), J1 a la izquierda, J2 a la derecha */
+static int mjb_on, mjb_v[6];
+void n64_mj_bars(int on, const int *permille);
+void n64_mj_bars(int on, const int *permille)
+{
+    mjb_on = on;
+    for (int i = 0; i < 6; i++)
+        mjb_v[i] = permille[i] < 0 ? 0 : (permille[i] > 1000 ? 1000 : permille[i]);
+}
 /* f2v57: barra de experiencia verde de 8 tramos (como en el DSi), dibujada por el RDP */
 static int xpb_permille = -1, xpb_blink;
 void n64_xpbar_set(int permille, int blink);
@@ -2411,6 +3051,31 @@ int SDL_Flip(SDL_Surface *s)
     uint64_t t_start = TICKS_TO_US(get_ticks());
     if (flip_end_us)
         game_us_acc += (unsigned)(t_start - flip_end_us);
+#if !N64_RELEASE && N64_LITE
+    { /* prueba Y: cada cuadro de partida que tarda mas de 150 ms se apunta con lo que paso en el.
+         prueba AA: y en que se fue el tiempo (logica por partes y dibujo del mundo) */
+        static unsigned y_lbm, y_ums, y_mcm, y_sfx, y_n;
+        static unsigned y_lg, y_vw, y_tk, y_pl, y_mo, y_ca, y_ob, y_mi, y_lu, y_en;
+#define YD(cur, prev) ((cur) >= (prev) ? (cur) - (prev) : (cur))
+        if (flip_end_us && big_alloc_log && video_w < 640 && t_start - flip_end_us > 150000 && y_n < 300) {
+            y_n++;
+            n64_log("TIRON: cuadro de %u ms; en el: bloques descomprimidos %u (%u ms), fallos cache monstruos %u, sonidos cargados %u, libre %d KiB",
+                (unsigned)((t_start - flip_end_us) / 1000), lb_misses - y_lbm, lite_unpack_ms - y_ums, monc_misses - y_mcm,
+                sfx_loaded - y_sfx, heap_free_kib());
+            n64_log("  TIRON partes (ms): logica %u en %u tics = jugador %u, monstruos %u (caminos %u), objetos %u, misiles %u, luces %u, entrada %u; dibujo del mundo %u",
+                YD(logic_us_acc, y_lg) / 1000, YD(prof_acc[13], y_tk), YD(prof_acc[5], y_pl) / 1000, YD(prof_acc[6], y_mo) / 1000,
+                YD(prof_acc[14], y_ca) / 1000, YD(prof_acc[7], y_ob) / 1000, YD(prof_acc[8], y_mi) / 1000, YD(prof_acc[10], y_lu) / 1000,
+                YD(prof_acc[18], y_en) / 1000, YD(view_us_acc, y_vw) / 1000);
+        }
+#undef YD
+        y_lbm = lb_misses;
+        y_ums = lite_unpack_ms;
+        y_mcm = monc_misses;
+        y_sfx = sfx_loaded;
+        y_lg = logic_us_acc; y_vw = view_us_acc; y_tk = prof_acc[13]; y_pl = prof_acc[5]; y_mo = prof_acc[6];
+        y_ca = prof_acc[14]; y_ob = prof_acc[7]; y_mi = prof_acc[8]; y_lu = prof_acc[10]; y_en = prof_acc[18];
+    }
+#endif
     surface_t *d = display_get();
     uint64_t t_got = TICKS_TO_US(get_ticks());
     get_us_acc += (unsigned)(t_got - t_start);
@@ -2463,22 +3128,28 @@ int SDL_Flip(SDL_Surface *s)
                 rdpq_blitparms_t bp0 = { .scale_x = (float)dw / (float)video_w, .scale_y = (float)dh / (float)video_h, .filtering = true };
                 rdpq_tex_blit(&src, 0, 0, &bp0);
             } else {
-            const int bi = (video_pixels == video_pixels2) ? 1 : 0;
-            if (!world_blocks[bi] || wbs_w[bi] != video_w || wbs_h[bi] != video_h || wbs_dw[bi] != dw || wbs_dh[bi] != dh || wbs_px[bi] != (void *)video_pixels) {
+            /* ME1: UN solo bloque para las dos imagenes del doble bufer: la imagen se le da al ejecutarlo
+               (direccion de busqueda 1 del rdpq); antes habia un bloque por imagen. Y en tiras de 2 filas. */
+            const int bi = 0;
+            if (!world_blocks[bi] || wbs_w[bi] != video_w || wbs_h[bi] != video_h || wbs_dw[bi] != dw || wbs_dh[bi] != dh) {
                 if (world_blocks[bi]) {
                     rspq_wait();
                     rspq_block_free(world_blocks[bi]);
                 }
+                const int fk0 = heap_free_kib();
                 rspq_block_begin();
+                surface_t ph = surface_make_placeholder_linear(1, FMT_CI8, (uint16_t)video_w, (uint16_t)video_h);
                 rdpq_set_mode_standard();
                 rdpq_mode_tlut(TLUT_RGBA16);
                 rdpq_mode_filter(FILTER_BILINEAR);
                 rdpq_tex_upload_tlut(pal16, 0, 256);
-                rdpq_blitparms_t bp = { .scale_x = (float)dw / (float)video_w, .scale_y = (float)dh / (float)video_h, .filtering = true };
-                rdpq_tex_blit(&src, 0, 0, &bp);
+                rdp_blit_strips(&ph, 0, 0, video_w, video_h, 0.0f, 0.0f, (float)dw / (float)video_w, (float)dh / (float)video_h);
                 world_blocks[bi] = rspq_block_end();
-                wbs_w[bi] = video_w; wbs_h[bi] = video_h; wbs_dw[bi] = dw; wbs_dh[bi] = dh; wbs_px[bi] = video_pixels;
+                wbs_w[bi] = video_w; wbs_h[bi] = video_h; wbs_dw[bi] = dw; wbs_dh[bi] = dh; wbs_px[bi] = NULL;
+                n64_log("bloque del mundo %dx%d -> %dx%d hecho: %d KiB (libre %d KiB)", video_w, video_h, dw, dh,
+                    fk0 - heap_free_kib(), heap_free_kib());
             }
+            rdpq_set_lookup_address(1, video_pixels);
             rspq_block_run(world_blocks[bi]);
             }
         }
@@ -2512,16 +3183,14 @@ int SDL_Flip(SDL_Surface *s)
                 rdpq_mode_filter(FILTER_BILINEAR);
                 /* cuerpo del panel: opaco */
                 rdpq_tex_upload_tlut(pal16, 0, 256);
-                rdpq_blitparms_t bp = { .s0 = cx0, .t0 = panel_row0, .width = cw, .height = body_h,
-                    .scale_x = scx, .scale_y = scy, .filtering = true };
-                rdpq_tex_blit(&ps, x, y + (int)((float)(panel_row0 - top) * scy + 0.5f), &bp);
+                const int fk0 = heap_free_kib();
+                rdp_blit_strips(&ps, cx0, panel_row0, cw, body_h, (float)x, (float)(y + (int)((float)(panel_row0 - top) * scy + 0.5f)), scx, scy);
                 rdpq_mode_alphacompare(128);
                 rdpq_tex_upload_tlut(pal16_key, 0, 256);
-                rdpq_blitparms_t bt = { .s0 = cx0, .t0 = top, .width = cw, .height = panel_row0 - top,
-                    .scale_x = scx, .scale_y = scy, .filtering = true };
-                rdpq_tex_blit(&ps, x, y, &bt);
+                rdp_blit_strips(&ps, cx0, top, cw, panel_row0 - top, (float)x, (float)y, scx, scy);
                 rdpq_mode_alphacompare(0);
                 panel_block = rspq_block_end();
+                n64_log("bloque del panel hecho: %d KiB (libre %d KiB)", fk0 - heap_free_kib(), heap_free_kib());
                 pb_idx = panel_size_idx; pb_w = video_w; pb_h = video_h; pb_dw = dw; pb_dh = dh; pb_px = panel_px;
             }
             rspq_block_run(panel_block);
@@ -2573,6 +3242,39 @@ int SDL_Flip(SDL_Surface *s)
                 rdpq_set_mode_standard();
                 rdpq_textparms_t tp = { .width = (int16_t)bw, .height = (int16_t)bh, .align = ALIGN_CENTER, .valign = VALIGN_CENTER, .wrap = WRAP_WORD };
                 rdpq_text_print(&tp, 1, (float)bx, (float)by, itx_text);
+                }
+            }
+        }
+        if (mjb_on && panel_drawn_this_frame) {
+            const int margin = dw / 24 + 4; /* los televisores cortan los bordes */
+            const int bw = dw * 27 / 100;
+            int bh = dh / 70;
+            if (bh < 4)
+                bh = 4;
+            const int gap = 2;
+            const int y0 = dh - dh / 22 - 3 * bh - 2 * gap;
+            const color_t fill[3] = { RGBA32(200, 30, 30, 255), RGBA32(40, 70, 230, 255), RGBA32(49, 214, 82, 255) };
+            const color_t back[3] = { RGBA32(60, 10, 10, 255), RGBA32(12, 18, 60, 255), RGBA32(12, 50, 20, 255) };
+            const color_t black = RGBA32(0, 0, 0, 255);
+            rdpq_set_mode_standard();
+            rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+            for (int pl = 0; pl < 2; pl++) {
+                const int x0 = pl == 0 ? margin : dw - margin - bw;
+                rdpq_set_prim_color(black);
+                rdpq_fill_rectangle(x0 - 1, y0 - 1, x0 + bw + 1, y0 + 3 * bh + 2 * gap + 1);
+                for (int k = 0; k < 3; k++) {
+                    const int by = y0 + k * (bh + gap);
+                    const int w = bw * mjb_v[pl * 3 + k] / 1000;
+                    rdpq_set_prim_color(back[k]);
+                    rdpq_fill_rectangle(x0, by, x0 + bw, by + bh);
+                    if (w > 0) {
+                        rdpq_set_prim_color(fill[k]);
+                        /* el jugador 2 se llena desde la derecha (simetrico) */
+                        if (pl == 0)
+                            rdpq_fill_rectangle(x0, by, x0 + w, by + bh);
+                        else
+                            rdpq_fill_rectangle(x0 + bw - w, by, x0 + bw, by + bh);
+                    }
                 }
             }
         }
@@ -2677,7 +3379,7 @@ int SDL_Flip(SDL_Surface *s)
     }
     flip_ticks = act_ticks;
     /* f2v87: lineas importantes (errores, sin memoria) a la SD enseguida, aqui que es seguro */
-    if (log_flush_pending) {
+    if (log_flush_pending || sd_used > (int)sizeof sd_buf * 3 / 4) { /* prueba Z: tambien si el bufer va lleno */
         log_flush_pending = 0;
         n64_log_flush();
     }
@@ -2737,7 +3439,22 @@ int SDL_Flip(SDL_Surface *s)
     flip_us_acc += (unsigned)(t_end - t_start);
     fps_frames++;
     if (t_end - fps_t0 >= 1000000) {
-        n64_log_flush();
+#if !N64_RELEASE
+        /* prueba S: la primera vez que en partida el hueco seguido mas grande baja de 100 KiB, se apunta que hay
+           reservado y donde (para saber que trocea la memoria). Una vez por arranque: tarda ~1,5 s */
+        {
+            static int frag_dumped;
+            if (!frag_dumped && big_alloc_log && video_w < 640 && n64_largest_kib() < 100) {
+                frag_dumped = 1;
+                n64_heap_dump("en partida (hueco mas grande < 100 KiB)");
+            }
+        }
+#endif
+        { /* prueba Y: a la SD cada 10 s (antes cada segundo: cada volcado para el juego ~150 ms o mas) */
+            static unsigned y_fl;
+            if ((++y_fl % 10) == 0)
+                n64_log_flush();
+        }
         fps_shown = fps_frames;
         flip_us_shown = fps_frames ? flip_us_acc / fps_frames : 0;
         game_us_shown = fps_frames ? game_us_acc / fps_frames : 0;
@@ -2745,6 +3462,33 @@ int SDL_Flip(SDL_Surface *s)
         static unsigned secs;
         if ((++secs % 10) == 0) {
             unsigned nf = fps_frames ? fps_frames : 1;
+#if N64_LITE
+            {
+                static unsigned k_ms, k_mis;
+                int nram = 0;
+                unsigned kram = 0;
+                lsfx_stats(&nram, &kram);
+                n64_log("sonido: %u trozos rellenados (%u us cada uno de media, de %d trozos en total), veces VACIO del todo: %u; efectos en RAM %d (%u KiB); descomprimir %u ms, bloques fallados %u; cache de bloques %u KiB (de ellos %u de mas), %d bloques dentro; FPS13 cola del bloque fijo: %s, tomada %u veces, devuelta %u",
+                    snd_bufs, snd_bufs ? snd_poll_us / snd_bufs : 0, snd_nbuf_max, snd_empty, nram, kram,
+                    lite_unpack_ms - k_ms, lb_misses - k_mis, (unsigned)((lb_cap1 + lb_cap2) / 1024), (unsigned)(lb_cap2 / 1024), lb_ne, lb_tail_on ? "SI" : "no", lb_tail_taken, lb_tail_lost);
+                k_ms = lite_unpack_ms;
+                k_mis = lb_misses;
+                for (unsigned q = 0; q < sndev_n; q++) {
+                    const sndev_t *e = &sndev[q];
+                    if (e->marca)
+                        n64_log("MARCA (L+R+C izq) a los %u ms; musica %s en el segundo %d.%d; ultimos efectos (nombre@hace ms): %s | %s | %s",
+                            (unsigned)e->ms, lite_mus_name, (int)(e->mus_ms / 1000), (int)(e->mus_ms % 1000 / 100), e->ult[0], e->ult[1], e->ult[2]);
+                    else
+                        n64_log("sonido CORTADO a los %u ms (%u ms sin rellenar, %u trozos vacios); ultimos efectos: %s | %s | %s",
+                            (unsigned)e->ms, (unsigned)e->gap_ms, (unsigned)e->nbuf, e->ult[0], e->ult[1], e->ult[2]);
+                }
+                if (sndev_lost)
+                    n64_log("(y %u avisos de sonido mas que no cupieron)", sndev_lost);
+                sndev_n = sndev_lost = 0;
+            }
+            snd_bufs = snd_poll_us = snd_empty = 0;
+#endif
+            n64_log("reservas pequenas: %u vivas, %u KiB (maximo %u KiB, repartido %u de %u KiB), fuera de la zona %u veces", sp_n_live, sp_live / 1024u, sp_peak / 1024u, sp_top / 1024u, SP_SIZE / 1024u, sp_fallback); /* prueba X */
             n64_log("estado: %u fps, imagen %u ms (vaciar cache %u, ordenes RDP %u, esperar RDP %u, sonido %u), juego %u ms = logica %u + dibujo %u (mundo %u = suelo %u + resto %u, de ello cartucho %u) + dormir %u + otros, libre %d KiB (minimo %d KiB), cache CEL %u/%u/%u, pila %u/%u KiB, SD rapida %u lecturas %u KiB fallos %u, sectores DMA %u lentos %u, monstruos %u/%u, sonidos %u cargados en %u ms, %u tocados (leer musica %u ms, efectos %u ms por cuadro)", fps_shown,
                 flip_us_shown / 1000, wb_us_acc / nf / 1000, sub_us_acc / nf / 1000, rdp_us_acc / nf / 1000, snd_us_acc / nf / 1000,
                 game_us_shown / 1000, logic_us_acc / nf / 1000, (blit_us_acc > flip_us_acc ? blit_us_acc - flip_us_acc : 0) / nf / 1000,
@@ -2779,6 +3523,12 @@ int SDL_Flip(SDL_Surface *s)
                 prof_acc[32], prof_acc[32] ? prof_acc[33] / prof_acc[32] : 0, prof_acc[34], pace_hist[2], pace_hist[3], pace_hist[4], pace_hist[5], pace_wait_acc / 1000 / nf2, pace_P);
             memset(pace_hist, 0, sizeof pace_hist);
             pace_wait_acc = 0;
+            if (prof_acc[56] || prof_acc[57])
+                n64_log("FPS11 caminos de monstruos: %u busquedas aplazadas por el presupuesto, %u saltadas por fallar hace poco", prof_acc[56], prof_acc[57]);
+            if (prof_acc[55]) /* FPS9: cuadros con menus en la capa */
+                n64_log("FPS9 menus (decimas de ms por cuadro, %u cuadros con capa): DrawView entero %u, borrar capa %u, inventario o libro %u, pintar huecos negros %u, ficha/misiones/alijo/tienda %u, textos y listas %u, mundo (si no congelado) %u",
+                    prof_acc[55], prof_acc[54] / prof_acc[55] / 100, prof_acc[48] / prof_acc[55] / 100, prof_acc[49] / prof_acc[55] / 100, prof_acc[50] / prof_acc[55] / 100,
+                    prof_acc[51] / prof_acc[55] / 100, prof_acc[52] / prof_acc[55] / 100, prof_acc[53] / prof_acc[55] / 100);
         }
         if ((secs % 10) == 0)
             memset(prof_acc, 0, sizeof prof_acc);
@@ -2786,6 +3536,22 @@ int SDL_Flip(SDL_Surface *s)
         memset(prof_acc, 0, sizeof prof_acc);
         pump_us_acc = 0;
 #endif
+#if !N64_RELEASE
+        /* FPS1: un resumen por segundo dentro de la mazmorra, para ver los picos (con proyectiles) */
+        if (where_lvl > 0 && !where_ui && fps_frames) {
+            unsigned nf = fps_frames, nt = sec_acc[13] ? sec_acc[13] : 1;
+#define D10(x) (x) / 1000, ((x) / 100) % 10
+            n64_log("seg: %u fps, juego %u ms, mundo %u ms (suelo %u, resto %u; paredes %u.%u, monstruos %u.%u, misiles %u.%u, jugadores %u.%u), "
+                    "logica %u ms/cuadro (por tic: monstruos %u.%u, misiles %u.%u, luces %u.%u); misiles %u, luces %u, misiles dibujados %u/cuadro, luces rehechas %u/tic; FPS7 por cuadro: cadaveres %u.%u, objetos %u.%u, monstruos con sprite %u.%u, pedir fotogramas %u.%u, descomprimir %u.%u ms",
+                fps_shown, game_us_shown / 1000, view_us_acc / nf / 1000, floor_us_acc / nf / 1000, content_us_acc / nf / 1000,
+                D10(sec_acc[29] / nf), D10(sec_acc[37] / nf), D10(sec_acc[36] / nf), D10(sec_acc[41] / nf),
+                logic_us_acc / nf / 1000, D10(sec_acc[6] / nt), D10(sec_acc[8] / nt), D10(sec_acc[10] / nt),
+                sec_acc[38] / nt, sec_acc[39] / nt, sec_acc[40] / nf, sec_acc[42] / nt,
+                D10(sec_acc[43] / nf), D10(sec_acc[44] / nf), D10(sec_acc[45] / nf), D10(sec_acc[47] / nf), D10(sec_acc[46] / nf));
+#undef D10
+        }
+#endif
+        memset(sec_acc, 0, sizeof sec_acc);
         cart_us_acc = sleep_us_acc = logic_us_acc = view_us_acc = blit_us_acc = 0;
         music_read_us = sfx_read_us = 0;
         wb_us_acc = sub_us_acc = snd_us_acc = floor_us_acc = content_us_acc = 0;
@@ -3020,6 +3786,30 @@ void n64_stick(int *x, int *y)
     *x = stick_x;
     *y = stick_y;
 }
+/* MJ5: en el menu "Player 2" los menus se manejan con el mando 2 */
+static joypad_port_t menu_pad_port = JOYPAD_PORT_1;
+static int menu_pad_resync; /* MJ14: al cambiar de mando, lo apretado en uno no cuenta como pulsacion del otro */
+int n64_menu_pad(int n);
+int n64_menu_pad(int n)
+{
+    const joypad_port_t old = menu_pad_port;
+    if (n == 2 && joypad_is_connected(JOYPAD_PORT_2))
+        menu_pad_port = JOYPAD_PORT_2;
+    else
+        menu_pad_port = JOYPAD_PORT_1;
+    if (menu_pad_port != old)
+        menu_pad_resync = 1;
+    return n == 2 ? menu_pad_port == JOYPAD_PORT_2 : 1;
+}
+/* MJ14: el boton con que el jugador 2 pidio un panel se manda como pulsacion completa (no hace falta mantenerlo) */
+static SDLKey map_button(int bit);
+static void push_key(SDLKey sym, int down);
+void n64_pad_inject(int bit);
+void n64_pad_inject(int bit)
+{
+    push_key(map_button(bit), 1);
+    push_key(map_button(bit), 0);
+}
 static void poll_pad(void)
 {
     static uint64_t last_ms;
@@ -3028,7 +3818,17 @@ static void poll_pad(void)
         return;
     last_ms = now;
     joypad_poll();
-    joypad_buttons_t b = joypad_get_buttons(JOYPAD_PORT_1);
+    joypad_buttons_t b = joypad_get_buttons(menu_pad_port);
+#if N64_LITE
+    {
+        static int marca_antes;
+        /* prueba N: L + R + C izquierda (L+R+Z ya era mostrar/ocultar el registro en pantalla) */
+        const int marca = b.l && b.r && b.c_left;
+        if (marca && !marca_antes)
+            sndev_add(1, 0, 0);
+        marca_antes = marca;
+    }
+#endif
     uint16_t bits = 0;
     /* orden de bits propio: 0 A,1 B,2 Z,3 START,4..7 cruceta,10 L,11 R,12..15 C */
     if (b.a) bits |= 1 << 0;
@@ -3052,7 +3852,7 @@ static void poll_pad(void)
         bits = (uint16_t)((bits & ~((1u << 2) | (1u << 10))) | (l << 2) | (z << 10));
     }
     {
-        joypad_inputs_t in = joypad_get_inputs(JOYPAD_PORT_1);
+        joypad_inputs_t in = joypad_get_inputs(menu_pad_port);
         static uint16_t stick_dirs;
         if (ctl_walk_dpad && now - ctl_walk_ms < 250) {
             /* la palanca da las flechas (con margen para que no tiemble) y la cruceta es la palanca */
@@ -3074,13 +3874,21 @@ static void poll_pad(void)
             stick_y = in.stick_y;
         }
     }
+    if (menu_pad_resync) {
+        /* suelta lo que tuviera apretado el mando anterior y toma el estado del nuevo sin pulsaciones */
+        menu_pad_resync = 0;
+        for (int i = 0; i < 16; i++)
+            if (prev_bits & (1 << i))
+                push_key(map_button(i), 0);
+        prev_bits = bits;
+    }
     uint16_t changed = bits ^ prev_bits;
     static uint16_t swallowed; /* C arriba/abajo usados para el tamano del panel: no llegan al juego */
     const int lr = (phys & ((1 << 10) | (1 << 11))) == ((1 << 10) | (1 << 11));
     for (int i = 0; i < 16; i++)
         if (changed & (1 << i)) {
             int down = (bits >> i) & 1;
-            if ((i == 12 || i == 13) && down && lr) {
+            if ((i == 12 || i == 13 || (N64_LITE && i == 14)) && down && lr) {
                 swallowed |= (uint16_t)(1 << i);
                 continue;
             }
@@ -3249,6 +4057,33 @@ static void n64_exception_handler(exception_t *ex)
    las direcciones y las ultimas lineas del registro (para hacer una foto). */
 extern void *interrupt_exception_frame;
 static uint32_t wd_pc[8], wd_ra[8];
+/* prueba AG2: donde esta esperando el hilo del motor cuando se congela (pc/ra/sp guardados en su pila y las
+   direcciones de codigo que hay en su pila, de la mas reciente a la mas antigua) */
+static kthread_t *wd_engine_th;
+extern char __text_start[], __text_end[];
+static uint32_t wd_eng[3], wd_engst[16];
+static int wd_engn = -1;
+static void wd_engine_capture(void)
+{
+    wd_engn = 0;
+    if (!wd_engine_th)
+        return;
+    reg_block_t *r = *(reg_block_t **)wd_engine_th; /* kthread_t.stack_state (primer campo) */
+    if ((uint32_t)r < 0x80000000u || (uint32_t)r >= 0x80800000u)
+        return;
+    wd_eng[0] = r->epc;
+    wd_eng[1] = (uint32_t)r->gpr[31];
+    wd_eng[2] = (uint32_t)r->gpr[29];
+    const uint32_t lo = (uint32_t)__text_start, hi = (uint32_t)__text_end;
+    uint32_t *sp = (uint32_t *)(wd_eng[2] & ~3u);
+    if ((uint32_t)sp < 0x80000000u || (uint32_t)sp >= 0x807f0000u)
+        return;
+    for (int i = 0; i < 4096 && wd_engn < 16 && (uint32_t)(sp + i) < 0x80800000u; i++) {
+        const uint32_t v = sp[i];
+        if (v >= lo && v < hi && (v & 3) == 0)
+            wd_engst[wd_engn++] = v;
+    }
+}
 static unsigned wd_n;
 static void wd_hex(char *o, uint32_t v)
 {
@@ -3273,7 +4108,7 @@ static void wd_cb(int ovfl)
     /* v0.9.0: a los 12 s congelado se intenta guardar en la SD lo que se sabe (direcciones del codigo donde
        estaba el juego en cada segundo), aunque sea desde la interrupcion: el juego ya esta perdido */
     static int wd_dumped;
-    if (idle >= 12 && !wd_dumped) {
+    if (idle >= 7 && !wd_dumped) { /* prueba Z: antes 12 s */
         wd_dumped = 1;
         audio_ready = 0; /* que fopen no toque el sonido desde aqui */
         char hx[12];
@@ -3290,13 +4125,25 @@ static void wd_cb(int ovfl)
         }
         n64_log("%s", l1);
         n64_log("%s", l2);
+        wd_engine_capture();
+        n64_log("CONGELADO: MOTOR pc %08lx ra %08lx sp %08lx, %d direcciones en su pila:", (unsigned long)wd_eng[0],
+            (unsigned long)wd_eng[1], (unsigned long)wd_eng[2], wd_engn);
+        for (int i = 0; i < wd_engn; i += 8) {
+            char l3[120] = "CONGELADO: pila";
+            for (int j = i; j < i + 8 && j < wd_engn; j++) {
+                wd_hex(hx, wd_engst[j]);
+                strcat(l3, " ");
+                strcat(l3, hx);
+            }
+            n64_log("%s", l3);
+        }
         n64_log_flush();
     }
     if (idle < 6 || (idle & 1))
         return;
     surface_t *d = wd_surf;
     char line[100], h[12];
-    graphics_draw_box(d, 0, 0, d->width, 44, graphics_make_color(120, 0, 0, 255));
+    graphics_draw_box(d, 0, 0, d->width, 80, graphics_make_color(120, 0, 0, 255));
     graphics_set_color(graphics_make_color(255, 255, 255, 255), 0);
     strcpy(line, "BELIAL 64 CONGELADO - HAZ UNA FOTO DE ESTO  (s: ");
     int n = (int)strlen(line);
@@ -3316,8 +4163,27 @@ static void wd_cb(int ovfl)
         }
         graphics_draw_text(d, 4, 14 + k * 12, line);
     }
-    graphics_draw_box(d, 0, 44, d->width, d->height - 44, graphics_make_color(0, 0, 40, 255));
-    log_draw(d, 0, (d->height - 50) / 9, 48);
+    /* prueba AG2: el hilo del motor (pc ra sp) y las direcciones de su pila */
+    if (wd_engn >= 0) {
+        strcpy(line, "motor");
+        for (int i = 0; i < 3; i++) {
+            wd_hex(h, wd_eng[i]);
+            strcat(line, " ");
+            strcat(line, h);
+        }
+        graphics_draw_text(d, 4, 38, line);
+        for (int k = 0; k < 2; k++) {
+            strcpy(line, k ? "p2" : "p1");
+            for (int i = k * 6; i < k * 6 + 6 && i < wd_engn; i++) {
+                wd_hex(h, wd_engst[i]);
+                strcat(line, " ");
+                strcat(line, h);
+            }
+            graphics_draw_text(d, 4, 50 + k * 12, line);
+        }
+    }
+    graphics_draw_box(d, 0, 80, d->width, d->height - 80, graphics_make_color(0, 0, 40, 255));
+    log_draw(d, 0, (d->height - 86) / 9, 84);
     data_cache_hit_writeback_invalidate(d->buffer, (unsigned long)d->stride * d->height);
 }
 
@@ -3339,7 +4205,8 @@ static int engine_thread(void *arg)
         stack_paint_hi = top;
     }
     redirect_std(); /* cada hilo tiene su propio stdout/stderr */
-    n64_log("6/6 hilo del motor en marcha");
+    n64_log("6/6 hilo del motor en marcha (motor en %p)", (void *)real_main);
+
     log_screen("Belial 64 - arrancando...");
     engine_result = real_main(n_argc, n_argv);
     engine_done = 1;
@@ -3349,6 +4216,10 @@ static int engine_thread(void *arg)
 int n64_main(int argc, char **argv, int (*fn)(int, char **))
 {
     (void)argc; (void)argv;
+    /* prueba AE7: MEDIDO (AE4, AE6) "motor en 0x0". El IPL3 deja la pila 16 bytes por debajo del final de la RAM
+       y el compilador guardaba "fn" en la zona de argumentos del llamador (sp+16 = 0x80800000, FUERA de la RAM):
+       se perdia. Se copia ya, antes que nada. */
+    real_main = fn;
     display_init(RESOLUTION_320x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_RESAMPLE); /* 320x240: resolucion nativa de la N64 */
     register_VI_handler(vbl_cb); /* f2v62: cuenta de refrescos para el ritmo */
     rdpq_init();
@@ -3373,14 +4244,106 @@ int n64_main(int argc, char **argv, int (*fn)(int, char **))
         n64_log("vigilancia de memoria en %08lx (limites del sonido, canal 2)", (unsigned long)N64_WATCH_ADDR);
     }
 #endif
-    n64_log("Belial 64 (DevilutionX) - v0.9.8 - Vanar");
+#if N64_LITE
+    n64_log("Belial 64 v1.0 (Lite, DevilutionX) - N64 Port By Vanar");
+#else
+    n64_log("Belial 64 v1.0 (Clasica, SD, DevilutionX) - N64 Port By Vanar");
+#endif
     n64_log("RAM: %d KiB, Expansion Pak: %s", get_memory_size() / 1024, is_memory_expanded() ? "SI" : "NO");
     log_screen("Belial 64 - arrancando...");
     if (!is_memory_expanded()) {
         n64_log("ERROR: hace falta el Expansion Pak");
-        log_screen("Belial 64 - ERROR");
+        boot_splash(0, 0, 0, 0); /* MJ21: imagen con el aviso */
         for (;;) {}
     }
+#if N64_LITE
+    n64_log("1/6 Belial 64 Lite: abriendo los datos de la ROM...");
+    lite_init();
+    /* prueba S: el mezclador reserva el bufer de cada canal (~11,6 KiB) la primera vez que suena algo en el; eso
+       pasaba en mitad de la partida y los dejaba repartidos por la memoria (MEDIDO: 5 bufer entre 0x806a8b10 y
+       0x807875d0 troceando lo libre). Se reservan ahora, al arrancar, con un sonido mudo en cada canal */
+    {
+        wav64_t *pw = wav64_load("rom:/diabdat/sfx/items/titlemov.wav", &(wav64_loadparms_t){ .streaming_mode = WAV64_STREAMING_FULL });
+        if (pw) {
+            const int chs[] = { MUSIC_CH, 2, 3, 4, 5 };
+            for (unsigned i = 0; i < sizeof chs / sizeof chs[0]; i++) {
+                mixer_fix_limits(chs[i]);
+                wav64_play(pw, chs[i]);
+                mixer_ch_set_vol(chs[i], 0, 0);
+                mixer_ch_stop(chs[i]);
+            }
+            wav64_close(pw);
+            n64_log("mezclador: bufer de 5 canales reservados al arrancar (libre %d KiB)", heap_free_kib());
+            /* prueba X: zona de las reservas pequenas, abajo del todo */
+            sp_base = (uint8_t *)__real_memalign(16, SP_SIZE);
+            n64_log("zona de reservas pequenas: %u KiB %s (libre %d KiB)", SP_SIZE / 1024u, sp_base ? "ok" : "FALLO", heap_free_kib());
+        } else {
+            n64_log("mezclador: no se pudo precalentar (falta titlemov.wav)");
+        }
+    }
+    {
+        struct stat lst;
+        n64_log("ROM: assets %s, diabdat %s", stat("lite:/assets", &lst) == 0 ? "OK" : "FALTA",
+            stat("lite:/diabdat", &lst) == 0 ? "OK" : "FALTA");
+    }
+    /* fase A de la Lite: la SD solo para partidas, ajustes y registro (si no hay, se juega sin guardar) */
+    /* SD1 (2026-12-13): buscar la SD prueba si hay EverDrive 64 escribiendo su clave en 0x08040020. En un
+       cartucho de reproduccion con SRAM esa direccion es SRAM (con 32/64/128 KiB repetida, cae en la cabecera del
+       banco A; con 512 KiB, en la del banco B): se pisaria la partida en cada arranque. Se guardan esos 64 bytes
+       antes y, si no aparecio ningun cartucho con SD, se devuelven si cambiaron. */
+    uint8_t sd1_keep[64], sd1_now[64];
+    fl_set_sram_timings();
+    for (int k = 0; k < 64; k += 16)
+        sr_rd16(SRAM_ADDRESS + 0x40000u + (uint32_t)k, sd1_keep + k);
+    lite_sd = debug_init_sdfs("sd:/", -1);
+    {
+        extern int cart_type;
+        if (cart_type < 0) {
+            fl_set_sram_timings();
+            for (int k = 0; k < 64; k += 16)
+                sr_rd16(SRAM_ADDRESS + 0x40000u + (uint32_t)k, sd1_now + k);
+            const int changed = memcmp(sd1_keep, sd1_now, 64) != 0;
+            if (changed)
+                for (int k = 0; k < 64; k += 16)
+                    sr_wr16(SRAM_ADDRESS + 0x40000u + (uint32_t)k, sd1_keep + k);
+            n64_log("cartucho sin EverDrive/SD: zona 0x08040000 %s", changed ? "CAMBIADA por la busqueda de la SD: devuelta" : "sin cambios");
+        } else {
+            n64_log("cartucho con SD: tipo %d", cart_type);
+        }
+    }
+    n64_log("SD: %s", lite_sd ? "si (partidas y registro)" : "NO (se guarda en el cartucho o en el Controller Pak)");
+#ifndef N64_FORCE_MPK
+#define N64_FORCE_MPK 0
+#endif
+    /* prueba AE6: el Memory Pak se monta y se lee AQUI, antes de abrir el registro de la SD y antes de que arranque
+       nada mas: sin otro uso del cartucho (PI) mientras se habla con el mando (SI). SUPUESTO: en AE3/AE5 la deteccion
+       fallaba y en AE4 se piso memoria (real_main = 0) por mezclar escrituras a la SD con las del Memory Pak. */
+    if (!lite_sd || N64_FORCE_MPK) {
+        timer_init(); /* prueba AE7: la deteccion de accesorios de libdragon usa un temporizador (Transfer Pak);
+                         sin timer_init se quedaba a medias para siempre. timer_init cuenta referencias. */
+        joypad_init();
+        joypad_ok = 1;
+        mpk_start();
+        fl_boot(); /* MJ21: FlashRAM del cartucho */
+        mpk_load_notes();
+        boot_splash(1, mpk_cpak, mpk_store == 1, joypad_get_rumble_supported(JOYPAD_PORT_1) ? 1 : 0); /* CI3: y el Rumble Pak */
+        wait_ms(2500);
+    }
+    if (!lite_sd) {
+        /* prueba AD2: el registro por ISViewer (en ares: modo homebrew) */
+        emu_log = N64_RELEASE ? 0 : debug_init_emulog(); /* AF: sin registro de fondo */
+        if (emu_log)
+            for (int i = LOG_LINES - 1; i >= 0; i--) {
+                int idx = (log_head - i + LOG_LINES) % LOG_LINES;
+                if (log_buf[idx][0]) {
+                    write(2, log_buf[idx], strlen(log_buf[idx]));
+                    write(2, "\n", 1);
+                }
+            }
+        n64_log("registro por ISViewer: %s", emu_log ? "si" : "no");
+        goto lite_sin_sd;
+    }
+#else
     n64_log("1/6 montando la SD...");
     log_screen("Belial 64 - arrancando...");
     if (!debug_init_sdfs("sd:/", -1)) {
@@ -3388,6 +4351,7 @@ int n64_main(int argc, char **argv, int (*fn)(int, char **))
         log_screen("Belial 64 - ERROR");
         for (;;) {}
     }
+#endif
     struct stat st;
     if (stat("sd:/devilutionx", &st) != 0)
         mkdir("sd:/devilutionx", 0777);
@@ -3407,19 +4371,51 @@ int n64_main(int argc, char **argv, int (*fn)(int, char **))
     }
 #endif
     n64_log("2/6 SD OK (registro en sd:/devilutionx/n64_log.txt). comprobando carpetas...");
-    n64_disk_fast_test();
+#if N64_LITE
+    if (sr_summary[0])
+        n64_log("cartucho (repetido): %s", sr_summary); /* SR4 */
+#endif
+    n64_disk_fast_test(); /* Lite (prueba G): tambien, con la zona de paso detras de la ROM */
     log_screen("Belial 64 - arrancando...");
     if (stat("sd:/devilutionx/saves", &st) != 0)
         mkdir("sd:/devilutionx/saves", 0777);
+#if N64_LITE
+lite_sin_sd:;
+#else
     n64_log("assets: %s", stat("sd:/devilutionx/assets", &st) == 0 ? "OK" : "FALTA sd:/devilutionx/assets");
     n64_log("diabdat: %s", stat("sd:/devilutionx/diabdat", &st) == 0 ? "OK" : "FALTA sd:/devilutionx/diabdat");
+#endif
     heap_stats_t hs;
     sys_get_heap_stats(&hs);
     n64_log("heap libre: %d KiB", (hs.total - hs.used) / 1024);
     n64_log("3/6 iniciando hilos y mando...");
     log_screen("Belial 64 - arrancando...");
     kernel_init();
-    joypad_init();
+#if N64_LITE
+    /* prueba E: el candado se usaba antes de kernel_init y fallaba al arrancar (kmutex_unlock sin hilos).
+       Antes de esto solo hay un hilo y no hace falta. */
+    kmutex_init(&pi_mtx, KMUTEX_RECURSIVE);
+    pi_mtx_ok = 1;
+#endif
+    if (!joypad_ok)
+        joypad_init();
+#if !N64_LITE
+    {
+        /* Clasica v1.0 (Vanar): imagen de arranque con el Expansion Pak y el Rumble Pak del mando 1. La deteccion
+           de accesorios de libdragon necesita el temporizador (timer_init cuenta referencias) */
+        timer_init();
+        const uint64_t t0 = get_ticks_ms();
+        /* al menos 500 ms (antes de la primera lectura del mando dice "ninguno"); luego hasta 1,5 s si sigue sin saber */
+        wait_ms(500);
+        while (get_ticks_ms() - t0 < 1500 && joypad_get_accessory_type(JOYPAD_PORT_1) == JOYPAD_ACCESSORY_TYPE_UNKNOWN)
+            wait_ms(20);
+        const int rumble = joypad_get_rumble_supported(JOYPAD_PORT_1) ? 1 : 0;
+        n64_log("Rumble Pak: %s (accesorio %d, %u ms)", rumble ? "si" : "no", (int)joypad_get_accessory_type(JOYPAD_PORT_1),
+            (unsigned)(get_ticks_ms() - t0));
+        boot_splash_rumble(rumble);
+        wait_ms(2500);
+    }
+#endif
     n64_log("4/6 redirigiendo mensajes...");
     log_screen("Belial 64 - arrancando...");
     log_file = fopencookie(NULL, "w", log_fns);
@@ -3438,7 +4434,11 @@ int n64_main(int argc, char **argv, int (*fn)(int, char **))
 
     static char *args[] = {
         "devilutionx", /* f2v65: sin "-n" (saltaba el logo y la intro) */
+#if N64_LITE
+        "--data-dir", "lite:/",
+#else
         "--data-dir", "sd:/devilutionx/",
+#endif
         "--save-dir", "sd:/devilutionx/saves/",
         "--config-dir", "sd:/devilutionx/saves/",
 #if !N64_RELEASE
@@ -3446,11 +4446,18 @@ int n64_main(int argc, char **argv, int (*fn)(int, char **))
 #endif
         NULL
     };
+#if N64_LITE
+    if (!lite_sd || N64_FORCE_MPK) { /* prueba AD */
+        args[4] = "mpk:/";
+        args[6] = "mpk:/config_sv/"; /* MJ25: los ajustes van en su propia carpeta -> nota BL64.VT-CONFIG */
+    }
+#endif
     n_argc = (int)(sizeof args / sizeof args[0]) - 1; /* f2v65 */
     n_argv = args;
-    real_main = fn;
+    n64_log("motor en %p", (void *)real_main);
     /* el motor corre en un hilo con pila grande (en la DSi hizo falta 512 KiB) */
     kthread_t *t = kthread_new("motor", ENGINE_STACK, 1, engine_thread, NULL); /* prioridad 1 > hilo principal (0) */
+    wd_engine_th = t; /* prueba AG2 */
     if (!t) {
         n64_log("ERROR: no se pudo crear el hilo del motor");
     } else {
@@ -3482,8 +4489,63 @@ static unsigned mon_copied_kib, mon_reused;
 
 /* al empezar a cargar un nivel: si la zona va por la mitad, se empieza de cero */
 void n64_mon_level_begin(void);
+#if N64_LITE
+/* Lite: cada .clx de monstruos/heroe esta en la ROM en bloques comprimidos (B64B). Se le da una
+   direccion virtual: 0x40000000 + indice * 16 MiB + posicion dentro del archivo. */
+#define LMON_VBASE 0x40000000u
+void n64_mon_cache_release(void);
+static lb_file_t lmon_f[MON_FILES];
+/* prueba AL: fuentes grandes (42/46) en la ROM con su propia tabla, que NO se vacia al cambiar de nivel
+   (las fuentes del motor duran toda la partida). Direccion virtual LFONT_VBASE + indice * 16 MiB. */
+/* prueba AM: antes 0x70000000 = LMON_VBASE + 48 * 16 MiB -> el archivo de monstruos numero 48 (el murcielago en la AL)
+   se leia de la zona de las fuentes y no se podia poner en el cartucho. Ahora por encima de los 96 archivos. */
+#define LFONT_VBASE 0xB0000000u
+_Static_assert(LMON_VBASE + (uint64_t)MON_FILES * 0x01000000u <= LFONT_VBASE, "zonas de monstruos y fuentes solapadas");
+#define LFONT_FILES 8
+static lb_file_t lfont_f[LFONT_FILES];
+static char lfont_name[LFONT_FILES][48];
+static int lfont_count;
+static void lmon_read(void *dst, uint32_t vaddr, uint32_t len)
+{
+    const uint32_t off = vaddr & 0x00FFFFFFu;
+    uint8_t *d = (uint8_t *)dst;
+    lb_file_t *f = NULL;
+    if (vaddr >= LFONT_VBASE) {
+        const uint32_t k = (vaddr - LFONT_VBASE) >> 24;
+        if (k < (uint32_t)lfont_count)
+            f = &lfont_f[k];
+    } else if (vaddr >= LMON_VBASE) {
+        const uint32_t i = (vaddr - LMON_VBASE) >> 24;
+        if (i < (uint32_t)mon_count)
+            f = &lmon_f[i];
+    }
+    if (!f) {
+        memset(d, 0, len);
+        return;
+    }
+    uint32_t n = off < f->raw ? f->raw - off : 0;
+    if (n > len)
+        n = len;
+    if (n && !lb_read(f, off, d, n))
+        memset(d, 0, n);
+    if (n < len)
+        memset(d + n, 0, len - n); /* lo que pasa del final (redondeos a 8) */
+}
+#endif
 void n64_mon_level_begin(void)
 {
+#if N64_LITE
+    if (mon_count > MON_FILES / 2) {
+        n64_log("monstruos: tabla por la mitad (%d archivos), se vacia", mon_count);
+        for (int i = 0; i < mon_count; i++) {
+            free(lmon_f[i].offs);
+            lmon_f[i].offs = NULL;
+        }
+        mon_count = 0;
+        n64_mon_cache_release();
+    }
+    return;
+#endif
     if (mon_w - MON_CART > (MON_CART_END - MON_CART) / 2) {
         n64_log("monstruos: zona del cartucho llena (%u KiB), se vacia", (unsigned)((mon_w - MON_CART) / 1024));
         mon_count = 0;
@@ -3555,11 +4617,23 @@ static int fd_copy_to_cart(FILE *f, long sz, uint32_t addr, const char *path)
 }
 /* f2v74: traduccion (es.gmo) en el cartucho: el motor solo guarda en la RAM un indice y los textos que
    va usando (antes ~300 KiB de RAM con el archivo entero) */
-#define LANG_CART 0x12F00000u
+static uint32_t lang_cart = 0x12F00000u; /* Lite: direccion de es.gmo en la ROM */
+#define LANG_CART lang_cart
 #define LANG_MAX (1024u * 1024u)
 uint32_t n64_lang_to_cart(const char *path);
 uint32_t n64_lang_to_cart(const char *path)
 {
+#if N64_LITE
+    {
+        uint32_t sz = 0;
+        const uint32_t a = lite_rom_addr(path, &sz);
+        n64_log("traduccion: %s en la ROM %08lx, %u bytes", path, (unsigned long)a, (unsigned)sz);
+        if (!a)
+            return 0;
+        lang_cart = a;
+        return sz;
+    }
+#endif
     FILE *f = fopen(path, "rb");
     if (!f)
         return 0;
@@ -3574,8 +4648,8 @@ uint32_t n64_lang_to_cart(const char *path)
     n64_log("traduccion: %s al cartucho, %u bytes (libre %d KiB)", path, (unsigned)r, heap_free_kib());
     return r;
 }
-void n64_lang_read(void *dst, uint32_t off, uint32_t len);
-void n64_lang_read(void *dst, uint32_t off, uint32_t len)
+/* LM1: lectura alineada del cartucho para la traduccion y su indice */
+static void lang_rom_read(uint32_t base, void *dst, uint32_t off, uint32_t len)
 {
     /* por un bufer alineado (el DMA del PI quiere direcciones alineadas) */
     static uint8_t tmp[2048] __attribute__((aligned(16)));
@@ -3587,7 +4661,7 @@ void n64_lang_read(void *dst, uint32_t off, uint32_t len)
         if (n > sizeof tmp)
             n = sizeof tmp;
         data_cache_hit_writeback_invalidate(tmp, n);
-        dma_read(tmp, LANG_CART + a, n);
+        dma_read(tmp, base + a, n);
         uint32_t take = n - skip;
         if (take > len)
             take = len;
@@ -3596,6 +4670,29 @@ void n64_lang_read(void *dst, uint32_t off, uint32_t len)
         off += take;
         len -= take;
     }
+}
+void n64_lang_read(void *dst, uint32_t off, uint32_t len);
+void n64_lang_read(void *dst, uint32_t off, uint32_t len)
+{
+    lang_rom_read(LANG_CART, dst, off, len);
+}
+
+/* LM1 (B): indice del espanol hecho al armar la ROM (es.lix, detras del codigo; lo encuentra el rompak) */
+static uint32_t lang_idx_rom = 0;
+uint32_t n64_lang_idx_open(void);
+uint32_t n64_lang_idx_open(void)
+{
+    size_t sz = 0;
+    lang_idx_rom = rompak_search_ext(".lix", &sz);
+    n64_log("traduccion: indice es.lix en la ROM %08lx, %u bytes", (unsigned long)lang_idx_rom, (unsigned)sz);
+    if (!lang_idx_rom)
+        return 0;
+    return (uint32_t)sz;
+}
+void n64_lang_idx_read(void *dst, uint32_t off, uint32_t len);
+void n64_lang_idx_read(void *dst, uint32_t off, uint32_t len)
+{
+    lang_rom_read(lang_idx_rom, dst, off, len);
 }
 
 /* copia un .clx al cartucho (o lo reutiliza si ya estaba); devuelve su direccion o 0 */
@@ -3611,6 +4708,24 @@ uint32_t n64_mon_copy(const char *path, uint32_t *size_out)
     }
     if (mon_count >= MON_FILES || strlen(path) >= sizeof mon_name[0])
         return 0;
+#if N64_LITE
+    {
+        const uint32_t rom = lite_rom_addr(path, NULL);
+        lb_file_t *f = &lmon_f[mon_count];
+        if (!rom || !lb_open(rom, f)) {
+            n64_log("monstruos: %s no esta en bloques en la ROM", path);
+            return 0;
+        }
+        snprintf(mon_name[mon_count], sizeof mon_name[0], "%s", path);
+        const uint32_t addr = LMON_VBASE + (uint32_t)mon_count * 0x01000000u;
+        mon_addr[mon_count] = addr;
+        mon_size[mon_count] = f->raw;
+        mon_count++;
+        mon_copied_kib += f->raw / 1024;
+        *size_out = f->raw;
+        return addr;
+    }
+#endif
     FILE *f = fopen(path, "rb");
     if (!f)
         return 0;
@@ -3640,10 +4755,41 @@ uint32_t n64_mon_copy(const char *path, uint32_t *size_out)
     return addr;
 }
 
+#if N64_LITE
+/* prueba AL: una fuente (.clx en bloques B64B en la ROM) -> direccion virtual, o 0 si no esta en bloques */
+uint32_t n64_font_copy(const char *path, uint32_t *size_out);
+uint32_t n64_font_copy(const char *path, uint32_t *size_out)
+{
+    for (int i = 0; i < lfont_count; i++)
+        if (strcmp(lfont_name[i], path) == 0) {
+            *size_out = lfont_f[i].raw;
+            return LFONT_VBASE + (uint32_t)i * 0x01000000u;
+        }
+    if (lfont_count >= LFONT_FILES || strlen(path) >= sizeof lfont_name[0])
+        return 0;
+    const uint32_t rom = lite_rom_addr(path, NULL);
+    lb_file_t *f = &lfont_f[lfont_count];
+    if (!rom || !lb_open(rom, f)) {
+        n64_log("fuentes: %s no esta en bloques en la ROM (se carga en la RAM)", path);
+        return 0;
+    }
+    snprintf(lfont_name[lfont_count], sizeof lfont_name[0], "%s", path);
+    *size_out = f->raw;
+    n64_log("fuentes: %s en el cartucho (%u bytes, %u bloques)", path, (unsigned)f->raw, (unsigned)f->nblocks);
+    return LFONT_VBASE + (uint32_t)(lfont_count++) * 0x01000000u;
+}
+#else
+uint32_t n64_font_copy(const char *path, uint32_t *size_out);
+uint32_t n64_font_copy(const char *path, uint32_t *size_out) { (void)path; (void)size_out; return 0; } /* clasica: fuentes en la RAM como antes */
+#endif
 /* lee bytes del cartucho a cualquier direccion de RAM (cabeceras) */
 void n64_mon_read(void *dst, uint32_t addr, uint32_t len);
 void n64_mon_read(void *dst, uint32_t addr, uint32_t len)
 {
+#if N64_LITE
+    lmon_read(dst, addr, len);
+    return;
+#endif
     static uint8_t bb[1024 + 32] __attribute__((aligned(16)));
     uint8_t *d = (uint8_t *)dst;
     while (len) {
@@ -3657,6 +4803,13 @@ void n64_mon_read(void *dst, uint32_t addr, uint32_t len)
     }
 }
 
+#if N64_LITE
+/* FPS12: en la Lite se leen solo los bytes del fotograma (sin el redondeo a 8): con los bloques B64V un
+   fotograma nunca esta partido, y el redondeo podia obligar a descomprimir el bloque vecino por 7 bytes */
+#define MON_SRC_READ(d, a, l) lmon_read((d) + skip, (a) + skip, size)
+#else
+#define MON_SRC_READ(d, a, l) cart_read((d), (a), (l))
+#endif
 /* cache en anillo de fotogramas */
 #define MONC_TAGS 1024
 static uint8_t *monc;
@@ -3675,6 +4828,10 @@ void n64_mon_cache_release(void)
     monc = NULL;
     monc_tried = 0;
     monc_size = 0;
+#if N64_LITE
+    lite_lb_extra_release(); /* FPS7 */
+#endif
+    mon_extra_tried = 0;
     free(monc_big);
     monc_big = NULL;
     monc_big_size = 0;
@@ -3716,8 +4873,18 @@ static void mon_apply_trn(uint8_t *frame, uint32_t size, const uint8_t *trn)
 
 /* 'list' apunta a la cabecera de la lista en RAM; delante van la direccion de la lista en el
    cartucho y el puntero a la paleta TRN (o 0) */
+static const uint8_t *mon_frame_impl(const uint8_t *list, uint32_t begin, uint32_t size);
 const uint8_t *n64_mon_frame(const uint8_t *list, uint32_t begin, uint32_t size);
 const uint8_t *n64_mon_frame(const uint8_t *list, uint32_t begin, uint32_t size)
+{
+    mon_frame_busy = 1; /* v1.0: el salvavidas de malloc no vacia la cache mientras se usa */
+    const uint32_t t0 = (uint32_t)get_ticks();
+    const uint8_t *r = mon_frame_impl(list, begin, size);
+    n64_prof_add(47, (unsigned)TICKS_TO_US((uint32_t)get_ticks() - t0)); /* FPS7: pedir fotogramas de monstruos */
+    mon_frame_busy = 0;
+    return r;
+}
+static const uint8_t *mon_frame_impl(const uint8_t *list, uint32_t begin, uint32_t size)
 {
     const uint32_t cart = ((const uint32_t *)list)[-2] + begin;
     const uintptr_t trn = ((const uintptr_t *)list)[-1];
@@ -3736,8 +4903,21 @@ const uint8_t *n64_mon_frame(const uint8_t *list, uint32_t begin, uint32_t size)
         monc_w = 0;
         n64_log("cache de monstruos: %u KiB (libre %d KiB)", (unsigned)(monc_size / 1024), heap_free_kib());
     }
+    if (monc && !mon_extra_tried) {
+        /* al empezar a jugar el piso (no al cargar: alli la memoria baja a ~255 KiB): memoria de mas para la
+           cache de bloques (FPS7; FPS13: la cola del bloque fijo). El segundo anillo de esta cache (FPS6) se
+           quito: MEDIDO, los fallos solo bajaban del 24 al 22 %. */
+        mon_extra_tried = 1;
+#if N64_LITE
+        lite_lb_extra_try();
+#endif
+    }
     const uint32_t need = (len + 15) & ~15u;
-    if (!monc || need > monc_size / 4) {
+    const uint32_t t = ((cart >> 3) * 2654435761u + (uint32_t)trn * 40503u) >> 22;
+    uint8_t *const rb = monc;
+    const uint32_t rsz = monc_size;
+    uint32_t *const rw = &monc_w;
+    if (!rb || need > rsz / 4) {
         if (monc_big_key == cart && monc_big_trn == trn)
             return monc_big + skip;
         if (need > monc_big_size) {
@@ -3750,7 +4930,7 @@ const uint8_t *n64_mon_frame(const uint8_t *list, uint32_t begin, uint32_t size)
                 return empty; /* sin memoria: fotograma vacio */
             }
         }
-        cart_read(monc_big, base, len);
+        MON_SRC_READ(monc_big, base, len);
         if (trn)
             mon_apply_trn(monc_big + skip, size, (const uint8_t *)trn);
         monc_big_key = cart;
@@ -3758,24 +4938,23 @@ const uint8_t *n64_mon_frame(const uint8_t *list, uint32_t begin, uint32_t size)
         monc_misses++;
         return monc_big + skip;
     }
-    const uint32_t t = ((cart >> 3) * 2654435761u + (uint32_t)trn * 40503u) >> 22;
-    if (monc_key[t] == cart && monc_trn[t] == trn && monc_w - monc_at[t] <= monc_size - need) {
+    if (monc_key[t] == cart && monc_trn[t] == trn && *rw - monc_at[t] <= rsz - need) {
         monc_hits++;
-        return monc + monc_at[t] % monc_size + skip;
+        return rb + monc_at[t] % rsz + skip;
     }
-    uint32_t phys = monc_w % monc_size;
-    if (phys + need > monc_size) {
-        monc_w += monc_size - phys; /* no partir el fotograma: saltar al principio */
+    uint32_t phys = *rw % rsz;
+    if (phys + need > rsz) {
+        *rw += rsz - phys; /* no partir el fotograma: saltar al principio */
         phys = 0;
     }
-    uint8_t *buf = monc + phys;
-    cart_read(buf, base, len);
+    uint8_t *buf = rb + phys;
+    MON_SRC_READ(buf, base, len);
     if (trn)
         mon_apply_trn(buf + skip, size, (const uint8_t *)trn);
     monc_key[t] = cart;
     monc_trn[t] = trn;
-    monc_at[t] = monc_w;
-    monc_w += need;
+    monc_at[t] = *rw;
+    *rw += need;
     monc_misses++;
     return buf + skip;
 }
@@ -3787,7 +4966,7 @@ void n64_mon_cache_prepare(void)
     if (!monc) {
         monc_tried = 1;
         int fk = heap_free_kib();
-        uint32_t want = fk > 900 ? 128 * 1024 : (fk > 600 ? 96 * 1024 : 64 * 1024);
+        uint32_t want = fk > 600 ? 128 * 1024 : (fk > 450 ? 96 * 1024 : 64 * 1024); /* prueba AB: antes 128 solo con >900 (MEDIDO AA: 659 libres -> 96, y en pelea 50-70 ms por cuadro descomprimiendo) */
         monc = (uint8_t *)memalign(16, want);
         monc_size = monc ? want : 0;
         for (int i = 0; i < MONC_TAGS; i++)
@@ -3800,6 +4979,11 @@ void n64_mon_cache_prepare(void)
 void n64_mon_log(void);
 void n64_mon_log(void)
 {
+#if N64_LITE
+    lite_log_stats();
+    n64_log("lite: rellenos de sonido saltados por la SD: %u", pump_skipped_sd);
+
+#endif
     if (mon_count > 0)
         n64_mon_cache_prepare();
     n64_log("monstruos en el cartucho: %d archivos, %u KiB copiados, %u reutilizados, zona usada %u KiB",
@@ -3813,8 +4997,14 @@ void n64_mon_log(void)
 #define SFX_CART 0x10800000u
 #define SFX_CART_END 0x12000000u
 #define SFX_FILES 320
+#if N64_LITE
+/* Lite: la musica en ULC es estereo y ocupa los canales 0 y 1 (prueba B: chocaba con los efectos en el 1) */
+#define SFX_FIRST_CH 2
+#define SFX_LAST_CH 5
+#else
 #define SFX_FIRST_CH 1
 #define SFX_LAST_CH 4 /* f2v86: 4 efectos a la vez (f2v81: 5, antes 7): mezclar cuesta por canal */
+#endif
 #define SFX_REPEAT_MS 120 /* f2v81: el mismo efecto no se vuelve a empezar si empezo hace menos */
 typedef struct {
     char name[72];
@@ -3932,23 +5122,27 @@ static uint32_t fmv_buttons(void)
     joypad_buttons_t b = joypad_get_buttons(JOYPAD_PORT_1);
     return (b.a ? 1u : 0u) | (b.b ? 2u : 0u) | (b.start ? 4u : 0u);
 }
-static void fmv_osd(void *ctx, int frame_idx, float time_sec, fmv_control_t *ctrl)
-{
-    (void)ctx;
-    (void)frame_idx;
-    (void)time_sec;
-    n64_audio_pump(); /* f2v66: el sonido de la cinematica va por la musica propia */
-    const uint32_t cur = fmv_buttons();
-    if (fmv_can_skip && (cur & ~fmv_prev_btn))
-        ctrl->stop(ctrl);
-    fmv_prev_btn = cur;
-}
 /* f2v69: cinematicas ya vistas (para el menu Cinematicas): una por linea en saves/n64_cine.txt */
 #define CINE_SEEN_FILE "sd:/devilutionx/saves/n64_cine.txt"
+#if N64_LITE
+/* CI3: sin SD la lista va con los ajustes (nota BL64.VT-CONFIG del cartucho o del Controller Pak); antes se intentaba
+   leer de la SD y el menu salia siempre vacio */
+#define CINE_SEEN_PATH (n64_mpk_mode() ? "mpk:/config_sv/n64_cine.txt" : CINE_SEEN_FILE)
+#else
+#define CINE_SEEN_PATH CINE_SEEN_FILE
+#endif
 int n64_cine_seen(const char *name);
 int n64_cine_seen(const char *name)
 {
-    FILE *f = fopen(CINE_SEEN_FILE, "rb");
+#if N64_LITE
+    { /* en la Lite solo hay algunas cinematicas: el menu muestra las que estan en la ROM */
+        char rp[64];
+        snprintf(rp, sizeof rp, "n64/cine/%s.m1v", name ? name : "");
+        if (!dfs_rom_addr(rp))
+            return 0;
+    }
+#endif
+    FILE *f = fopen(CINE_SEEN_PATH, "rb");
     if (!f)
         return 0;
     char line[64];
@@ -3970,7 +5164,7 @@ static void cine_mark_seen(const char *path)
         *dot = 0;
     if (n64_cine_seen(name))
         return;
-    FILE *f = fopen(CINE_SEEN_FILE, "ab");
+    FILE *f = fopen(CINE_SEEN_PATH, "ab");
     if (f) {
         fprintf(f, "%s\n", name);
         fclose(f);
@@ -3989,6 +5183,10 @@ int n64_play_movie(const char *path, int canSkip)
     int r = n64_play_movie_impl(path, canSkip);
     n64_big_zone(0);
     act_ticks = TICKS_READ();
+    /* prueba Q: las cinematicas no pasan por el Flip normal; sin esto, tras la victoria + final (~2 min sin
+       fotogramas) el vigilante creia que el juego estaba congelado y escribia en la SD desde la interrupcion
+       (pantalla negra tras "The End") */
+    flip_ticks = act_ticks;
     wd_off = 0;
     return r;
 }
@@ -4006,7 +5204,10 @@ static int n64_play_movie_impl(const char *path, int canSkip)
     fmv_can_skip = canSkip;
     fmv_prev_btn = fmv_buttons(); /* lo que ya estaba pulsado no la salta */
     const uint64_t t0 = get_ticks_ms();
-    n64_log("cinematica: %s (libre %d KiB)", path, heap_free_kib());
+    /* prueba Q: "The End" (loopdend) se repite hasta pulsar un boton, como en el original, con la musica de
+       las catacumbas (el video no tiene sonido) */
+    const int loop = canSkip && strstr(path, "loopdend") != NULL;
+    n64_log("cinematica: %s (libre %d KiB)%s", path, heap_free_kib(), loop ? " en bucle" : "");
     /* f2v66: con el audio de fmv (wav64) la consola se colgaba en pantalla azul al empezar el logo.
        El sonido va ahora como la musica: WAV IMA de sd:/devilutionx/n64/cine/<nombre>.wav copiado al
        cartucho, y el video sin audio */
@@ -4017,7 +5218,7 @@ static int n64_play_movie_impl(const char *path, int canSkip)
         char *dot = strrchr(wav, '.');
         if (dot)
             strcpy(dot, ".wav");
-        n64_music_start(wav);
+        n64_music_start(loop ? "music\\dlvlb.wav" : wav);
     }
     n64_log_flush();
     /* f2v67: reproductor propio con video.h + yuv.h (sin fmv_play): con fmv_play la tele se quedaba
@@ -4042,7 +5243,8 @@ static int n64_play_movie_impl(const char *path, int canSkip)
         const float fps = info.framerate > 1.0f && info.framerate < 61.0f ? info.framerate : 30.0f;
         const uint64_t us_per = (uint64_t)(1000000.0f / fps);
         uint64_t next = TICKS_TO_US(get_ticks());
-        int frame = 0, stop = 0;
+        int frame = 0, stop = 0, pass = 0;
+        for (;;) {
         while (!stop && video_next_frame(v)) {
             if (frame < 3) {
                 n64_log("cinematica: cuadro %d decodificado", frame);
@@ -4053,6 +5255,7 @@ static int n64_play_movie_impl(const char *path, int canSkip)
             yuv_frame_t yf = video_get_frame(v);
             yuv_blitter_run(&yb, &yf);
             rdpq_detach_show();
+            flip_ticks = TICKS_READ();
             if (frame < 3) {
                 n64_log("cinematica: cuadro %d mostrado", frame);
                 n64_log_flush();
@@ -4069,10 +5272,24 @@ static int n64_play_movie_impl(const char *path, int canSkip)
                     kthread_yield();
             } while (!stop && TICKS_TO_US(get_ticks()) < next);
         }
+        if (!loop || stop || frame == 0)
+            break;
+        /* otra vuelta: se reabre el video (no hay rebobinar) */
+        rspq_wait();
+        video_close(v);
+        v = video_open(path, NULL);
+        if (++pass == 1) {
+            n64_log("cinematica: vuelta %d (libre %d KiB)", pass + 1, heap_free_kib());
+            n64_log_flush();
+        }
+        if (!v)
+            break;
+        }
         rspq_wait();
         yuv_blitter_free(&yb);
         yuv_close();
-        video_close(v);
+        if (v)
+            video_close(v);
         n64_log("cinematica: %d cuadros", frame);
         if (frame > 0)
             cine_mark_seen(path);
@@ -4161,9 +5378,161 @@ static int sfx_load(const char *path)
     return sf->bad ? -1 : i;
 }
 
+#if N64_LITE
+/* ---- Lite: efectos y voces en wav64 (ULC) leidos de la ROM por el mezclador ----
+   Se guardan abiertos los ultimos LSFX_FILES; el mismo wav64 puede sonar en varios canales. */
+#define LSFX_FILES 40
+typedef struct {
+    char name[96];
+    wav64_t *w;
+    uint32_t used;
+    uint32_t ram; /* prueba K: bytes en RAM (0 = se lee de la ROM mientras suena) */
+} lsfx_t;
+/* prueba K: con 7+ monstruos cada relleno del sonido pasaba de ~1,1 a ~2,9 ms: cada efecto que suena se
+   leia de la ROM a trocitos. Los efectos pequenos se cargan enteros en la RAM (hasta LSFX_RAM_MAX). */
+#define LSFX_RAM_FILE (16u * 1024u)
+#define LSFX_RAM_MAX (112u * 1024u)
+static uint32_t lsfx_ram_total;
+static lsfx_t lsfx[LSFX_FILES];
+static int lsfx_chf[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static uint32_t lsfx_clock;
+static int lsfx_playing_file(int fi)
+{
+    for (int c = SFX_FIRST_CH; c <= SFX_LAST_CH; c++)
+        if (lsfx_chf[c] == fi && mixer_ch_playing(c))
+            return 1;
+    return 0;
+}
+static void lsfx_stats(int *n, unsigned *kib)
+{
+    for (int q = 0; q < LSFX_FILES; q++)
+        *n += lsfx[q].ram ? 1 : 0;
+    *kib = (unsigned)(lsfx_ram_total / 1024);
+}
+static int lsfx_find(const char *path)
+{
+    for (int i = 0; i < LSFX_FILES; i++)
+        if (lsfx[i].w && strcmp(lsfx[i].name, path) == 0)
+            return i;
+    return -1;
+}
+static int lsfx_load(const char *path)
+{
+    int i = lsfx_find(path);
+    if (i >= 0) {
+        lsfx[i].used = ++lsfx_clock;
+        return i;
+    }
+    if (strlen(path) >= sizeof lsfx[0].name)
+        return -1;
+    char rel[128];
+    const char *p = strstr(path, ":/");
+    lite_norm(p ? p + 2 : path, rel, sizeof rel);
+    if (!dfs_rom_addr(rel))
+        return -1;
+    /* hueco: uno libre o el usado hace mas tiempo que no este sonando */
+    int v = -1;
+    for (int k = 0; k < LSFX_FILES; k++) {
+        if (!lsfx[k].w) {
+            v = k;
+            break;
+        }
+        if (!lsfx_playing_file(k) && (v < 0 || lsfx[k].used < lsfx[v].used))
+            v = k;
+    }
+    if (v < 0)
+        return -1;
+    if (lsfx[v].w) {
+        for (int c = SFX_FIRST_CH; c <= SFX_LAST_CH; c++)
+            if (lsfx_chf[c] == v)
+                lsfx_chf[c] = -1;
+        wav64_close(lsfx[v].w);
+        lsfx[v].w = NULL;
+        lsfx_ram_total -= lsfx[v].ram;
+        lsfx[v].ram = 0;
+    }
+    uint32_t fsz = 0;
+    {
+        uint32_t fh = dfs_open(rel);
+        if ((int32_t)fh >= 0) {
+            fsz = (uint32_t)dfs_size(fh);
+            dfs_close(fh);
+        }
+    }
+    /* prueba L: DESACTIVADO. En la prueba K cada efecto en RAM ocupaba mucho mas que su tamano en la ROM
+       (39 efectos se comieron ~1,1 MB al cargar el piso y fallo la cache de bloques: "handle.read failed") */
+    const int in_ram = 0 && fsz && fsz <= LSFX_RAM_FILE && lsfx_ram_total + fsz <= LSFX_RAM_MAX && heap_free_kib() > 260;
+    char full[140];
+    snprintf(full, sizeof full, "rom:/%s", rel);
+    uint32_t t0 = (uint32_t)get_ticks_ms();
+    lsfx[v].w = wav64_load(full, &(wav64_loadparms_t){ .streaming_mode = in_ram ? WAV64_STREAMING_NONE : WAV64_STREAMING_FULL });
+    if (!lsfx[v].w)
+        return -1;
+    if (in_ram) {
+        lsfx[v].ram = fsz;
+        lsfx_ram_total += fsz;
+    }
+    snprintf(lsfx[v].name, sizeof lsfx[v].name, "%s", path);
+    lsfx[v].used = ++lsfx_clock;
+    sfx_loaded++;
+    sfx_load_ms += (uint32_t)get_ticks_ms() - t0;
+    return v;
+}
+static int lsfx_play(const char *path, float left, float right)
+{
+    const int fi = lsfx_load(path);
+    if (fi < 0)
+        return 0;
+    const uint32_t now = (uint32_t)get_ticks_ms();
+    for (int c = SFX_FIRST_CH; c <= SFX_LAST_CH; c++)
+        if (lsfx_chf[c] == fi && mixer_ch_playing(c) && now - sfx_ch[c].start_ms < SFX_REPEAT_MS) {
+            sfx_skipped++;
+            return 1;
+        }
+    int best = -1;
+    uint32_t oldest = 0xFFFFFFFFu;
+    for (int c = SFX_FIRST_CH; c <= SFX_LAST_CH; c++) {
+        if (lsfx_chf[c] < 0 || !mixer_ch_playing(c)) {
+            best = c;
+            break;
+        }
+        if (sfx_ch[c].started < oldest) {
+            oldest = sfx_ch[c].started;
+            best = c;
+        }
+    }
+    if (best < 0)
+        return 0;
+    if (mixer_ch_playing(best))
+        mixer_ch_stop(best);
+    lsfx_chf[best] = fi;
+    sfx_ch[best].file = fi;
+    sfx_ch[best].started = ++sfx_serial;
+    sfx_ch[best].start_ms = now;
+    mixer_fix_limits(best);
+    wav64_play(lsfx[fi].w, best);
+    mixer_ch_set_vol(best, left, right);
+    {
+        const char *nm = strrchr(path, '/');
+        const char *nm2 = strrchr(path, '\\');
+        if (nm2 > nm)
+            nm = nm2;
+        snprintf(sfx_last[sfx_last_i & 7], sizeof sfx_last[0], "%s", nm ? nm + 1 : path);
+        sfx_last_ms[sfx_last_i & 7] = now;
+        sfx_last_i++;
+    }
+    sfx_played++;
+    return 1;
+}
+#endif
 int n64_sfx_preload(const char *path);
 int n64_sfx_preload(const char *path)
 {
+#if N64_LITE
+    if (!audio_ready || !path)
+        return 0;
+    return lsfx_load(path) >= 0;
+#endif
     if (!audio_ready || !path)
         return 0;
     n64_audio_pump();
@@ -4175,6 +5544,9 @@ int n64_sfx_play(const char *path, float left, float right)
 {
     if (!audio_ready || !path)
         return 0;
+#if N64_LITE
+    return lsfx_play(path, left, right);
+#endif
     const int fi = sfx_load(path);
     if (fi < 0)
         return 0;
@@ -4236,6 +5608,14 @@ int n64_sfx_length_ms(const char *path)
 {
     if (!audio_ready || !path)
         return 0;
+#if N64_LITE
+    {
+        const int fi = lsfx_load(path);
+        if (fi < 0 || lsfx[fi].w->wave.frequency <= 0)
+            return 0;
+        return (int)((uint64_t)lsfx[fi].w->wave.len * 1000u / (uint32_t)lsfx[fi].w->wave.frequency);
+    }
+#endif
     n64_audio_pump();
     const int fi = sfx_load(path);
     if (fi < 0 || !sfx_files[fi].rate)
@@ -4248,6 +5628,12 @@ int n64_sfx_length_ms(const char *path)
 int n64_sfx_is_playing(const char *path);
 int n64_sfx_is_playing(const char *path)
 {
+#if N64_LITE
+    {
+        const int fi = lsfx_find(path);
+        return fi >= 0 && lsfx_playing_file(fi);
+    }
+#endif
     const int fi = sfx_find(path);
     if (fi < 0)
         return 0;
@@ -4260,6 +5646,21 @@ int n64_sfx_is_playing(const char *path)
 void n64_sfx_stop(const char *path);
 void n64_sfx_stop(const char *path)
 {
+#if N64_LITE
+    {
+        const int fi = lsfx_find(path);
+        if (fi < 0 || !audio_ready)
+            return;
+        for (int c = SFX_FIRST_CH; c <= SFX_LAST_CH; c++)
+            if (lsfx_chf[c] == fi) {
+                if (mixer_ch_playing(c))
+                    mixer_ch_stop(c);
+                lsfx_chf[c] = -1;
+                sfx_ch[c].file = -1;
+            }
+        return;
+    }
+#endif
     const int fi = sfx_find(path);
     if (fi < 0 || !audio_ready)
         return;
@@ -4280,6 +5681,9 @@ void n64_sfx_stop_all(void)
         if (mixer_ch_playing(c))
             mixer_ch_stop(c);
         sfx_ch[c].file = -1;
+#if N64_LITE
+        lsfx_chf[c] = -1;
+#endif
     }
 }
 

@@ -917,6 +917,35 @@ public:
 extern DVL_API_FOR_TEST uint8_t MyPlayerId;
 extern DVL_API_FOR_TEST Player *MyPlayer;
 extern DVL_API_FOR_TEST std::vector<Player> Players;
+#ifdef __N64__
+/** Multijugador local de la N64 (prueba MJ1): el jugador 2 (Players[1]) lo maneja el mando 2 en esta consola. */
+extern bool N64Local2P;
+/** El estado de este jugador lo lleva esta consola (MyPlayer o el jugador 2 local). */
+inline bool N64IsLocalPlayer(const Player &player)
+{
+	// MJ7: por indice (cuando el jugador 2 usa sus paneles, MyPlayer apunta a el)
+	return &player == MyPlayer || (N64Local2P && Players.size() > 1 && (&player == &Players[0] || &player == &Players[1]));
+}
+extern bool N64Want2P;           // se eligio "Multi Player" en el menu principal
+extern uint32_t N64SaveNumberP2; // heroe del jugador 2 (UINT32_MAX = ninguno)
+void N64Local2PInit();
+bool N64Local2PBoth();
+bool N64P1DeadP2Alive(); // MJ19: el jugador 1 murio y el 2 sigue jugando
+void N64P2Triggers();   // MJ19: escaleras para el jugador 2 cuando el 1 esta muerto
+void N64Local2PReloadP2(); // MJ19: volver a leer el heroe del jugador 2 al cargar partida
+bool N64Local2PCamera(Point &view, Displacement &camOffset);
+bool N64Local2PBlockStep(const Player &player, Point target);
+extern int N64P2WantsTalk; // MJ18: aldeano con el que quiere hablar el jugador 2 (tiendas); -1 = ninguno
+extern int N64P2WantsPanel; // boton del mando 2 que pidio un panel (cruceta, L, C arriba); -1 = ninguno
+extern bool N64P2ResyncPad;
+extern bool N64P2Swapped;    // el jugador 2 esta usando sus paneles (MyPlayer = jugador 2, juego en pausa)
+void N64Local2PFollow();
+void N64Local2PPlace(bool loadEntry);
+void N64Local2PTick();
+#define N64_OWNED(p) N64IsLocalPlayer(p)
+#else
+#define N64_OWNED(p) (&(p) == MyPlayer)
+#endif
 /** @brief What Player items and stats should be displayed? Normally this is identical to MyPlayer but can differ when /inspect was used. */
 extern Player *InspectPlayer;
 /** @brief Do we currently inspect a remote player (/inspect was used)? In this case the (remote) players items and stats can't be modified. */

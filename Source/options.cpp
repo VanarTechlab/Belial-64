@@ -49,6 +49,16 @@
 #include "utils/str_split.hpp"
 #include "utils/utf8.hpp"
 
+#ifdef __N64__
+#include "n64_lite.h"
+#endif
+#if defined(__N64__) && !N64_LITE
+// Clasica v1.0: se guarda siempre en la SD; el ajuste "Guardar en el cartucho" no se muestra
+#define N64_SAVE_OPT_FLAGS OptionEntryFlags::Invisible
+#else
+#define N64_SAVE_OPT_FLAGS OptionEntryFlags::None
+#endif
+
 namespace devilution {
 
 #ifndef DEFAULT_AUDIO_SAMPLE_RATE
@@ -251,6 +261,9 @@ void LoadOptions()
 #endif
 }
 
+#ifdef __N64__
+extern "C" void n64_mpk_sync(void);
+#endif
 void SaveOptions()
 {
 	Options &options = GetOptions();
@@ -277,6 +290,9 @@ void SaveOptions()
 #endif
 
 	SaveIni();
+#ifdef __N64__
+	n64_mpk_sync(); // MJ25: que los ajustes (idioma, controles...) se queden en el cartucho o el Memory Pak
+#endif
 }
 
 std::string_view OptionEntryBase::GetName() const
@@ -848,7 +864,12 @@ std::vector<OptionEntryBase *> GraphicsOptions::GetEntries()
 }
 
 GameplayOptions::GameplayOptions()
+#ifdef __N64__
+    // MJ24 (Vanar): en la N64 este menu solo tiene donde se guarda
+    : OptionCategoryBase("Game", N_("Save Type"), N_("Save Type"))
+#else
     : OptionCategoryBase("Game", N_("Gameplay"), N_("Gameplay Settings"))
+#endif
     , tickRate("Speed", OptionEntryFlags::Invisible, "Speed", "Gameplay ticks per second.", 20)
     , runInTown("Run in Town", OptionEntryFlags::CantChangeInMultiPlayer, N_("Run in Town"), N_("Enable jogging/fast walking in town for Diablo and Hellfire. This option was introduced in the expansion."), false)
     , grabInput("Grab Input", OptionEntryFlags::None, N_("Grab Input"), N_("When enabled mouse is locked to the game window."), false)
@@ -899,6 +920,9 @@ GameplayOptions::GameplayOptions()
               { StoreUi::VisualGrid, N_("Visual grid") },
           })
     , skipLoadingScreenThresholdMs("Skip loading screen threshold, ms", OptionEntryFlags::Invisible, "", "", 0)
+#ifdef __N64__
+    , n64SaveCartridge("N64SaveCartridge", N64_SAVE_OPT_FLAGS, N_("Save to cartridge"), N_("On: games are saved on the cartridge (needs FlashRAM or SRAM). Off: on the Controller Pak in controller 1. Heroes can be copied from one to the other in the hero selection."), true)
+#endif
 {
 }
 
@@ -944,6 +968,9 @@ std::vector<OptionEntryBase *> GameplayOptions::GetEntries()
 		&grabInput,
 		&pauseOnFocusLoss,
 		&skipLoadingScreenThresholdMs,
+#ifdef __N64__
+		&n64SaveCartridge,
+#endif
 	};
 }
 

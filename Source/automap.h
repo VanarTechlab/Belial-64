@@ -32,6 +32,14 @@ enum MapExplorationType : uint8_t {
 extern DVL_API_FOR_TEST bool AutomapActive;
 /** Tracks the explored areas of the map. */
 extern uint8_t AutomapView[DMAXX][DMAXY];
+#ifdef __N64__
+// Lite prueba AI: con el Memory Pak los pisos se generan de nuevo; el mapa de cada piso visitado se guarda
+// aparte en la RAM (solo durante la partida) y se devuelve al volver al piso si el piso sale igual
+void N64AutomapClear();
+void N64AutomapStash();
+// llamar con el piso recien hecho: apunta su huella y, si restore, devuelve el mapa guardado (si coincide)
+bool N64AutomapLevelReady(bool restore);
+#endif
 /** Specifies the scale of the automap. */
 extern DVL_API_FOR_TEST int AutoMapScale;
 extern DVL_API_FOR_TEST int MinimapScale;

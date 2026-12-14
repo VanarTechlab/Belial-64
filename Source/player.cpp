@@ -59,6 +59,18 @@
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
 
+#ifdef __N64__
+#include "n64_lite.h"
+#endif
+#if defined(__N64__) && N64_LITE
+// Belial 64 Lite: una sola armadura (media) y una sola animacion de hechizos (rayo)
+#define N64ArmourChar(i) ((void)(i), 'm')
+#define N64_LITE_SPELL(x) "lm"
+#else
+#define N64ArmourChar(i) ArmourChar[(i)]
+#define N64_LITE_SPELL(x) x
+#endif
+
 namespace devilution {
 
 uint8_t MyPlayerId;
@@ -155,10 +167,18 @@ void StartWalkAnimation(Player &player, Direction dir, bool pmWillBeCalled)
  */
 void StartWalk(Player &player, Direction dir, bool pmWillBeCalled)
 {
-	if (player._pInvincible && player.hasNoLife() && &player == MyPlayer) {
+	if (player._pInvincible && player.hasNoLife() && N64_OWNED(player)) {
 		SyncPlrKill(player, DeathReason::Unknown);
 		return;
 	}
+#ifdef __N64__
+	// MJ2: con dos jugadores locales ninguno puede alejarse tanto que se salga de la pantalla
+	if (N64Local2PBlockStep(player, player.position.tile + dir)) {
+		ClrPlrPath(player);
+		StartStand(player, dir);
+		return;
+	}
+#endif
 
 	StartWalkAnimation(player, dir, pmWillBeCalled);
 	HandleWalkMode(player, dir);
@@ -173,7 +193,7 @@ void ClearStateVariables(Player &player)
 
 void StartAttack(Player &player, Direction d, bool includesFirstFrame)
 {
-	if (player._pInvincible && player.hasNoLife() && &player == MyPlayer) {
+	if (player._pInvincible && player.hasNoLife() && N64_OWNED(player)) {
 		SyncPlrKill(player, DeathReason::Unknown);
 		return;
 	}
@@ -205,7 +225,7 @@ void StartAttack(Player &player, Direction d, bool includesFirstFrame)
 
 void StartRangeAttack(Player &player, Direction d, WorldTileCoord cx, WorldTileCoord cy, bool includesFirstFrame)
 {
-	if (player._pInvincible && player.hasNoLife() && &player == MyPlayer) {
+	if (player._pInvincible && player.hasNoLife() && N64_OWNED(player)) {
 		SyncPlrKill(player, DeathReason::Unknown);
 		return;
 	}
@@ -247,7 +267,7 @@ player_graphic GetPlayerGraphicForSpell(SpellID spellId)
 
 void StartSpell(Player &player, Direction d, WorldTileCoord cx, WorldTileCoord cy)
 {
-	if (player._pInvincible && player.hasNoLife() && &player == MyPlayer) {
+	if (player._pInvincible && player.hasNoLife() && N64_OWNED(player)) {
 		SyncPlrKill(player, DeathReason::Unknown);
 		return;
 	}
@@ -458,7 +478,7 @@ bool WeaponDecay(Player &player, int ii)
 
 bool DamageWeapon(Player &player, unsigned damageFrequency)
 {
-	if (&player != MyPlayer) {
+	if (!N64_OWNED(player)) {
 		return false;
 	}
 
@@ -627,7 +647,7 @@ bool PlrHitMonst(Player &player, Monster &monster, bool adjacentDamage = false)
 	if (adjacentDamage)
 		dam >>= 2;
 
-	if (&player == MyPlayer) {
+	if (N64_OWNED(player)) {
 		if (HasAnyOf(player.pDamAcFlags, ItemSpecialEffectHf::Peril)) {
 			dam2 += player._pIGetHit << 6;
 			if (dam2 >= 0) {
@@ -922,7 +942,7 @@ bool DoRangeAttack(Player &player)
 
 void DamageParryItem(Player &player, unsigned damageFrequency, int numDurLost)
 {
-	if (&player != MyPlayer)
+	if (!N64_OWNED(player))
 		return;
 
 	if (!FlipCoin(damageFrequency))
@@ -965,7 +985,7 @@ bool DoBlock(Player &player)
 
 void DamageArmor(Player &player, int numDurLost)
 {
-	if (&player != MyPlayer)
+	if (!N64_OWNED(player))
 		return;
 
 	Item &armor = player.InvBody[INVLOC_CHEST];
@@ -1037,8 +1057,18 @@ bool DoDeath(Player &player)
 			player.AnimInfo.ticksPerFrame = 100;
 			dFlags[player.position.tile.x][player.position.tile.y] |= DungeonFlag::DeadPlayer;
 		} else if (&player == MyPlayer && player.AnimInfo.tickCounterOfCurrentFrame == 30) {
-			MyPlayerIsDead = true;
+#ifdef __N64__
+			// MJ19 (Vanar, opcion A): con dos jugadores la partida solo termina si mueren los dos
+			if (!N64Local2P || Players.size() < 2 || Players[1].hasNoLife() || !Players[1].plractive)
+#endif
+				MyPlayerIsDead = true;
 		}
+#ifdef __N64__
+		else if (N64Local2P && Players.size() > 1 && &player == &Players[1] && player.AnimInfo.tickCounterOfCurrentFrame == 30
+		    && Players[0].hasNoLife()) {
+			MyPlayerIsDead = true; // murio el 2 con el 1 ya muerto: fin de partida (cargar la ultima guardada)
+		}
+#endif
 	}
 
 	return false;
@@ -1118,7 +1148,7 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 	Direction d;
 	if (player.walkpath[0] != WALK_NONE) {
 		if (player._pmode == PM_STAND) {
-			if (&player == MyPlayer) {
+			if (N64_OWNED(player)) {
 				if (player.destAction == ACTION_ATTACKMON || player.destAction == ACTION_ATTACKPLR) {
 					if (player.destAction == ACTION_ATTACKMON) {
 						x = std::abs(player.position.future.x - monster->position.future.x);
@@ -1289,12 +1319,28 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 					NetSendCmdGItem(true, CMD_REQUESTAGITEM, player, targetId);
 				}
 			}
+#ifdef __N64__
+			else if (N64IsLocalPlayer(player)) {
+				// MJ5: el jugador 2 local recoge directamente (sin cursor ni mensajes de red)
+				x = std::abs(player.position.tile.x - item->position.x);
+				y = std::abs(player.position.tile.y - item->position.y);
+				if (x <= 1 && y <= 1 && InDungeonBounds(item->position) && dItem[item->position.x][item->position.y] == targetId + 1)
+					AutoGetItem(player, item, targetId);
+			}
+#endif
 			break;
 		case ACTION_TALK:
 			if (&player == MyPlayer) {
 				HelpFlag = false;
 				TalkToTowner(player, player.destParam1);
 			}
+#ifdef __N64__
+			// MJ18: el jugador 2 llego al aldeano: GameLogic le pasa los mandos (MyPlayer) y abre la tienda
+			else if (N64Local2P && Players.size() > 1 && &player == &Players[1]
+			    && player.position.tile.WalkingDistance(Towners[player.destParam1].position) < 2 && player.HoldItem.isEmpty()) {
+				N64P2WantsTalk = player.destParam1;
+			}
+#endif
 			break;
 		default:
 			break;
@@ -1372,7 +1418,7 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 
 bool PlrDeathModeOK(Player &player)
 {
-	if (&player != MyPlayer) {
+	if (!N64_OWNED(player)) {
 		return true;
 	}
 	if (player._pmode == PM_DEATH) {
@@ -2049,7 +2095,7 @@ ClxSprite GetPlayerPortraitSprite(Player &player)
 		}
 	}
 
-	const char prefixBuf[3] = { spriteData.classChar, ArmourChar[player._pgfxnum >> 4], WepChar[static_cast<std::size_t>(animWeaponId)] };
+	const char prefixBuf[3] = { spriteData.classChar, N64ArmourChar(player._pgfxnum >> 4), WepChar[static_cast<std::size_t>(animWeaponId)] };
 	char pszName[256];
 	GetPlayerGraphicsPath(path, std::string_view(prefixBuf, 3), szCel, pszName);
 
@@ -2128,10 +2174,10 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 		szCel = "lm";
 		break;
 	case player_graphic::Fire:
-		szCel = "fm";
+		szCel = N64_LITE_SPELL("fm"); // Lite: una sola animacion de hechizos (rayo)
 		break;
 	case player_graphic::Magic:
-		szCel = "qm";
+		szCel = N64_LITE_SPELL("qm");
 		break;
 	case player_graphic::Death:
 		// Only one Death animation exists, for unarmed characters
@@ -2149,13 +2195,13 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 		app_fatal("PLR:2");
 	}
 
-	const char prefixBuf[3] = { spriteData.classChar, ArmourChar[player._pgfxnum >> 4], WepChar[static_cast<std::size_t>(animWeaponId)] };
+	const char prefixBuf[3] = { spriteData.classChar, N64ArmourChar(player._pgfxnum >> 4), WepChar[static_cast<std::size_t>(animWeaponId)] };
 	char pszName[256];
 	GetPlayerGraphicsPath(path, std::string_view(prefixBuf, 3), szCel, pszName);
 	const uint16_t animationWidth = GetPlayerSpriteWidth(cls, graphic, animWeaponId);
 #ifdef __N64__
 	// f2v43: la animacion de nuestro personaje se deja en el cartucho (como los monstruos)
-	if (&player == MyPlayer) {
+	if (N64IsLocalPlayer(player)) {
 		char clxPath[256];
 		*BufCopy(clxPath, pszName, DEVILUTIONX_CL2_EXT) = '\0';
 		const std::optional<std::array<uint8_t, 256>> gTRN = GetPlayerGraphicTRN(pszName);
@@ -2163,7 +2209,7 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 		std::unique_ptr<uint8_t[]> header;
 		uint16_t numLists = 0;
 		if (N64LoadPlayerSheetFromCart(clxPath, gTRN ? gTRN->data() : nullptr, cTRN ? cTRN->data() : nullptr,
-		        static_cast<size_t>(graphic), header, numLists)) {
+		        static_cast<size_t>(graphic) + (&player == &Players[0] ? 0 : enum_size<player_graphic>::value), header, numLists)) {
 			animationData.sprites = OwnedClxSpriteSheet { std::move(header), numLists };
 			return;
 		}
@@ -2202,7 +2248,7 @@ void InitPlayerGFX(Player &player)
 		// la primera vez que se usan (NewPlrAnim llama a LoadPlrGFX). Ahorra ~1,5 MB.
 		// f2v52: las de nuestro personaje van al cartucho (en la RAM solo la cabecera): se cargan
 		// todas al entrar, asi no hay tirones la primera vez que ataca, recibe un golpe, etc.
-		if (graphic != player_graphic::Stand && graphic != player_graphic::Walk && &player != MyPlayer)
+		if (graphic != player_graphic::Stand && graphic != player_graphic::Walk && !N64IsLocalPlayer(player))
 			continue;
 #endif
 		LoadPlrGFX(player, graphic);
@@ -2438,7 +2484,7 @@ void NextPlrLevel(Player &player)
 
 void Player::_addExperience(uint32_t experience, int levelDelta)
 {
-	if (this != MyPlayer || hasNoLife())
+	if (!N64_OWNED(*this) || hasNoLife())
 		return;
 
 	if (isMaxCharacterLevel()) {
@@ -2486,8 +2532,18 @@ void AddPlrMonstExper(int lvl, unsigned exp, char pmask)
 
 	if (totplrs != 0) {
 		const unsigned e = exp / totplrs;
+#ifdef __N64__
+		if (N64Local2P) {
+			if ((pmask & 1) != 0)
+				Players[0].addExperience(e, lvl);
+		} else
+#endif
 		if ((pmask & (1 << MyPlayerId)) != 0)
 			MyPlayer->addExperience(e, lvl);
+#ifdef __N64__
+		if (N64Local2P && Players.size() > 1 && (pmask & (1 << 1)) != 0)
+			Players[1].addExperience(e, lvl); // MJ1: el jugador 2 local tambien recibe su parte
+#endif
 	}
 }
 
@@ -2600,7 +2656,7 @@ void FixPlayerLocation(Player &player, Direction bDir)
 
 void StartStand(Player &player, Direction dir)
 {
-	if (player._pInvincible && player.hasNoLife() && &player == MyPlayer) {
+	if (player._pInvincible && player.hasNoLife() && N64_OWNED(player)) {
 		SyncPlrKill(player, DeathReason::Unknown);
 		return;
 	}
@@ -2615,7 +2671,7 @@ void StartStand(Player &player, Direction dir)
 
 void StartPlrBlock(Player &player, Direction dir)
 {
-	if (player._pInvincible && player.hasNoLife() && &player == MyPlayer) {
+	if (player._pInvincible && player.hasNoLife() && N64_OWNED(player)) {
 		SyncPlrKill(player, DeathReason::Unknown);
 		return;
 	}
@@ -2650,7 +2706,7 @@ void FixPlrWalkTags(const Player &player)
 
 void StartPlrHit(Player &player, Fixed26_6 dam, bool forcehit)
 {
-	if (player._pInvincible && player.hasNoLife() && &player == MyPlayer) {
+	if (player._pInvincible && player.hasNoLife() && N64_OWNED(player)) {
 		SyncPlrKill(player, DeathReason::Unknown);
 		return;
 	}
@@ -2706,7 +2762,13 @@ void StartPlayerKill(Player &player, DeathReason deathReason)
 #endif
 	}
 
-	const bool dropGold = !gbIsMultiplayer || !(player.isOnLevel(16) || player.isOnArenaLevel());
+#ifdef __N64__
+	// MJ1: el jugador 2 local no suelta nada al morir (por ahora es un heroe de prueba)
+	const bool n64NoDrop = N64Local2P && Players.size() > 1 && &player == &Players[1];
+#else
+	const bool n64NoDrop = false;
+#endif
+	const bool dropGold = !n64NoDrop && (!gbIsMultiplayer || !(player.isOnLevel(16) || player.isOnArenaLevel()));
 	const bool dropItems = dropGold && deathReason == DeathReason::MonsterOrTrap;
 	const bool dropEar = dropGold && deathReason == DeathReason::Player;
 
@@ -3541,4 +3603,546 @@ bool TestPlayerDoGotHit(Player &player)
 }
 #endif
 
+#ifdef __N64__
+// ---------------------------------------------------------------------------------------------
+// Multijugador local (pruebas MJ1/MJ2): un 2o heroe (Players[1]) en la misma consola con el mando 2.
+// MJ2: se entra desde "Multi Player" del menu principal; cada jugador elige un heroe guardado (el del
+// jugador 2 se guarda tambien). Camara entre los dos; ninguno puede salirse de la pantalla. El 2 anda con
+// la palanca o la cruceta y ataca con A al monstruo mas cercano. Cambia de piso con el 1 (y revive).
+// ---------------------------------------------------------------------------------------------
 } // namespace devilution
+#include "multi.h"
+#include "pfile.h"
+extern "C" int n64_pad2_read(int *sx, int *sy, unsigned *bits);
+extern "C" int n64_heap_free_kib(void);
+extern "C" int n64_heap_largest_kib(void);
+extern "C" void n64_log(const char *fmt, ...);
+namespace devilution {
+extern bool N64NoLight; // lighting.cpp
+
+bool N64Local2P = false;
+int N64P2WantsPanel = -1;
+int N64P2WantsTalk = -1;
+bool N64P2Swapped = false;
+bool N64P2ResyncPad = false;
+bool N64Want2P = false;
+uint32_t N64SaveNumberP2 = UINT32_MAX;
+
+namespace {
+void N64P2Log(const char *what)
+{
+	const Player &p2 = Players[1];
+	n64_log("jugador 2: %s (piso %d, casilla %d,%d, vida %d/%d, libre %d KiB, hueco mas grande %d KiB)", what,
+	    static_cast<int>(p2.plrlevel), p2.position.tile.x, p2.position.tile.y, static_cast<int>(p2._pHitPoints.whole()),
+	    static_cast<int>(p2._pMaxHP.whole()), n64_heap_free_kib(), n64_heap_largest_kib());
+}
+
+// Posicion en pixeles de la pantalla (isometrica) de una casilla
+Displacement N64Iso(Point t)
+{
+	return { (t.x - t.y) * 32, (t.x + t.y) * 16 };
+}
+
+Displacement N64PlayerPixel(const Player &p)
+{
+	Displacement d = N64Iso(p.position.tile);
+	if (p.isWalking())
+		d += GetOffsetForWalking(p.AnimInfo, p._pdir);
+	return d;
+}
+
+// Separacion maxima entre los dos (pixeles del juego): que ninguno salga de la pantalla
+int N64MaxDx() { return std::max(gnScreenWidth - 128, 160); }
+int N64MaxDy() { return std::max(gnViewportHeight - 150, 96); }
+
+void N64P2PutNear(Player &p2, const Player &p1)
+{
+	const Point t = p2.position.tile;
+	if (InDungeonBounds(t) && std::abs(dPlayer[t.x][t.y]) == static_cast<int>(p2.getId()) + 1)
+		dPlayer[t.x][t.y] = 0;
+	const Point f = p2.position.future;
+	if (InDungeonBounds(f) && std::abs(dPlayer[f.x][f.y]) == static_cast<int>(p2.getId()) + 1)
+		dPlayer[f.x][f.y] = 0;
+	p2.position.tile = p1.position.tile;
+	SyncInitPlrPos(p2);
+	FixPlayerLocation(p2, p2._pdir);
+}
+
+int N64P2FindMonster(const Player &p2, int maxDist)
+{
+	int best = -1;
+	int bestDist = maxDist + 1;
+	for (size_t i = 0; i < ActiveMonsterCount; i++) {
+		const int mi = ActiveMonsters[i];
+		const Monster &m = Monsters[mi];
+		if ((m.flags & MFLAG_HIDDEN) != 0 || m.isPlayerMinion() || m.hasNoLife())
+			continue;
+		const Point mp = m.position.tile;
+		if (!InDungeonBounds(mp) || dMonster[mp.x][mp.y] == 0 || !IsTileLit(mp))
+			continue;
+		const int d = p2.position.tile.WalkingDistance(m.position.future);
+		if (d < bestDist) {
+			bestDist = d;
+			best = mi;
+		}
+	}
+	return best;
+}
+} // namespace
+
+bool N64Local2PBoth()
+{
+	if (!N64Local2P || Players.size() < 2 || MyPlayer == nullptr)
+		return false;
+	const Player &p1 = Players[0];
+	const Player &p2 = Players[1];
+	return p2.plractive && p2.isOnActiveLevel() && !p2._pLvlChanging && !p1._pLvlChanging && !p2.hasNoLife() && !p1.hasNoLife();
+}
+
+bool N64P1DeadP2Alive()
+{
+	if (!N64Local2P || Players.size() < 2)
+		return false;
+	const Player &p1 = Players[0];
+	const Player &p2 = Players[1];
+	return p1.hasNoLife() && p2.plractive && p2.isOnActiveLevel() && !p2.hasNoLife() && !p1._pLvlChanging && !p2._pLvlChanging;
+}
+
+void N64P2Triggers()
+{
+	// MJ19: con el jugador 1 muerto, las escaleras las usa el 2. CheckTriggers mira a MyPlayer (el 1): se le pone
+	// un momento en la casilla del 2 y "de pie"; si la escalera arranca el cambio de piso, el 1 viaja (muerto) y el 2 le sigue.
+	if (!N64P1DeadP2Alive() || MyPlayer != &Players[0])
+		return;
+	Player &p1 = Players[0];
+	const Player &p2 = Players[1];
+	if (p2._pmode != PM_STAND || p1._pmode != PM_DEATH)
+		return;
+	// si al llegar al piso el 2 quedo sobre una escalera, no cuenta hasta que se baje de ella
+	static int armedLevel = -1;
+	static bool armed = false;
+	const int lvlKey = currlevel + (setlevel ? 1000 : 0);
+	if (lvlKey != armedLevel) {
+		armedLevel = lvlKey;
+		armed = false;
+	}
+	bool onTrig = false;
+	for (int i = 0; i < numtrigs; i++)
+		onTrig = onTrig || trigs[i].position == p2.position.tile;
+	if (!onTrig) {
+		armed = true;
+		return;
+	}
+	if (!armed)
+		return;
+	const Point oldTile = p1.position.tile;
+	p1.position.tile = p2.position.tile;
+	p1._pmode = PM_STAND;
+	CheckTriggers();
+	if (p1._pmode == PM_STAND) {
+		p1._pmode = PM_DEATH;
+		p1.position.tile = oldTile;
+	} else {
+		n64_log("jugador 2: usa la escalera (el jugador 1 esta muerto)");
+	}
+}
+
+void N64Local2PReloadP2()
+{
+	if (!N64Local2P || Players.size() < 2 || N64SaveNumberP2 == UINT32_MAX)
+		return;
+	Player &p2 = Players[1];
+	const bool validSave = gbValidSaveFile;
+	pfile_read_player_from_save(N64SaveNumberP2, p2);
+	gbValidSaveFile = validSave;
+	p2.plractive = true;
+	p2._pLvlChanging = false;
+	p2.friendlyMode = true;
+	Players[0].friendlyMode = true;
+	n64_log("jugador 2: se vuelve a leer su heroe guardado (cargar partida)");
+}
+
+bool N64Local2PCamera(Point &view, Displacement &camOffset)
+{
+	if (N64P1DeadP2Alive()) {
+		// MJ19: la camara sigue al jugador 2
+		const Displacement b = N64PlayerPixel(Players[1]);
+		const int x = (b.deltaX + 2 * b.deltaY + 32) >> 6;
+		const int y = (2 * b.deltaY - b.deltaX + 32) >> 6;
+		view = { x, y };
+		const Displacement t = N64Iso(view);
+		camOffset = { t.deltaX - b.deltaX, t.deltaY - b.deltaY };
+		return true;
+	}
+	if (!N64Local2PBoth())
+		return false;
+	const Displacement a = N64PlayerPixel(Players[0]);
+	const Displacement b = N64PlayerPixel(Players[1]);
+	const int cx = (a.deltaX + b.deltaX) / 2;
+	const int cy = (a.deltaY + b.deltaY) / 2;
+	// inversa de N64Iso: 64x = cx + 2cy, 64y = 2cy - cx (redondeado)
+	const int x = (cx + 2 * cy + 32) >> 6;
+	const int y = (2 * cy - cx + 32) >> 6;
+	view = { x, y };
+	const Displacement t = N64Iso(view);
+	camOffset = { t.deltaX - cx, t.deltaY - cy };
+	return true;
+}
+
+bool N64Local2PBlockStep(const Player &player, Point target)
+{
+	if (!N64Local2PBoth())
+		return false;
+	const bool isP1 = &player == &Players[0];
+	if (!isP1 && &player != &Players[1])
+		return false;
+	const Player &other = isP1 ? Players[1] : Players[0];
+	const Displacement o = N64Iso(other.position.future);
+	const Displacement n = N64Iso(target) - o;
+	const Displacement c = N64Iso(player.position.tile) - o;
+	const bool tooFar = std::abs(n.deltaX) > N64MaxDx() || std::abs(n.deltaY) > N64MaxDy();
+	// se deja si acerca (por si ya estaban lejos)
+	return tooFar && (std::abs(n.deltaX) > std::abs(c.deltaX) || std::abs(n.deltaY) > std::abs(c.deltaY));
+}
+
+void N64Local2PInit()
+{
+	N64Local2P = false;
+	if (!N64Want2P || Players.size() < 2 || MyPlayer == nullptr || N64SaveNumberP2 == UINT32_MAX)
+		return;
+	const int libre0 = n64_heap_free_kib();
+	Player &p2 = Players[1];
+	const bool validSave = gbValidSaveFile; // la del jugador 1 decide si hay partida
+	pfile_read_player_from_save(N64SaveNumberP2, p2);
+	gbValidSaveFile = validSave;
+	p2.plractive = true;
+	p2._pLvlChanging = false;
+	p2.friendlyMode = true;
+	Players[0].friendlyMode = true; // MJ10: ninguno ataca al otro cuerpo a cuerpo
+	N64Local2P = true;
+	int sx, sy;
+	unsigned bits;
+	const int pad = n64_pad2_read(&sx, &sy, &bits);
+	n64_log("jugador 2: heroe %u '%s' (clase %d, nivel %d); jugador 1 clase %d; mando 2 %s. libre antes %d KiB, despues %d KiB",
+	    static_cast<unsigned>(N64SaveNumberP2), p2._pName, static_cast<int>(p2._pClass), static_cast<int>(p2.getCharacterLevel()),
+	    static_cast<int>(Players[0]._pClass), pad ? "enchufado" : "NO enchufado", libre0, n64_heap_free_kib());
+}
+
+void N64Local2PFollow()
+{
+	if (!N64Local2P)
+		return;
+	Player &p2 = Players[1];
+	Player &p1 = Players[0];
+	const bool toTown = !p1.plrIsOnSetLevel && p1.plrlevel == 0;
+	if (p1.hasNoLife() && toTown) {
+		// MJ19: el jugador 1 muerto revive al llegar al pueblo (lo trajo el 2)
+		p1._pInvincible = false;
+		p1._pHitPoints = p1._pMaxHP;
+		p1._pHPBase = p1._pMaxHPBase;
+		CalcPlrInv(p1, false);
+		ResetPlayerGFX(p1);
+		MyPlayerIsDead = false;
+		n64_log("jugador 1: revive en el pueblo");
+	}
+	if (p2.hasNoLife() && !toTown) {
+		// MJ18 (Vanar): el jugador 2 muerto no viaja con el 1; se queda en el piso donde murio (no se dibuja ni
+		// juega) hasta que el jugador 1 vuelve al pueblo, y entonces revive alli
+		p2._pLvlChanging = false;
+		p2.walkpath[0] = WALK_NONE;
+		p2.destAction = ACTION_NONE;
+		n64_log("jugador 2: sigue muerto (revive cuando el jugador 1 vaya al pueblo)");
+		return;
+	}
+	if (p1.plrIsOnSetLevel)
+		p2.setLevel(static_cast<_setlevels>(p1.plrlevel));
+	else
+		p2.setLevel(p1.plrlevel);
+	p2._pLvlChanging = false;
+	p2.position.tile = p1.position.tile;
+	p2.position.future = p1.position.tile;
+	p2.walkpath[0] = WALK_NONE;
+	p2.destAction = ACTION_NONE;
+	if (p2.hasNoLife()) {
+		// al cambiar de piso el jugador 2 vuelve con toda la vida
+		p2._pInvincible = false;
+		p2._pHitPoints = p2._pMaxHP;
+		p2._pHPBase = p2._pMaxHPBase;
+		p2._pmode = PM_STAND;
+		CalcPlrInv(p2, false);
+		ResetPlayerGFX(p2);
+		n64_log("jugador 2: revive en el pueblo");
+	}
+}
+
+void N64Local2PPlace(bool loadEntry)
+{
+	if (!N64Local2P)
+		return;
+	Player &p2 = Players[1];
+	const Player &p1 = Players[0];
+	if (!p2.plractive || !p2.isOnActiveLevel())
+		return;
+	if (p2.hasNoLife() && !loadEntry)
+		return; // MJ18: su cuerpo se queda donde murio
+	if (loadEntry)
+		InitPlayer(p2, true);
+	N64P2PutNear(p2, p1);
+	// MJ4 (MEDIDO): el 2 llegaba con la luz 0 = la misma del 1 (por eso solo se iluminaba el que se movia)
+	if (leveltype != DTYPE_TOWN && (p2.lightId == NO_LIGHT || p2.lightId == p1.lightId)) {
+		p2.lightId = AddLight(p2.position.tile, p2._pLightRad);
+		ChangeLightXY(p2.lightId, p2.position.tile);
+	}
+	n64_log("jugador 2: luz %d, jugador 1 luz %d, luces activas %d", p2.lightId, p1.lightId, ActiveLightCount);
+	N64P2Log("entra al piso");
+}
+
+void N64Local2PTick()
+{
+	if (!N64Local2P)
+		return;
+	Player &p2 = Players[1];
+	const Player &p1 = Players[0];
+	if (!p2.plractive || !p2.isOnActiveLevel() || p2._pLvlChanging || p1._pLvlChanging || p2.hasNoLife())
+		return;
+	static bool logged;
+	{
+		// MJ4: diagnostico de la luz (Vanar: solo se ilumina el jugador que se mueve)
+		if (leveltype != DTYPE_TOWN && (p2.lightId == NO_LIGHT || p2.lightId == p1.lightId)) {
+			n64_log("jugador 2: luz %d (la del 1 es %d): se le pone una propia", p2.lightId, p1.lightId);
+			p2.lightId = AddLight(p2.position.tile, p2._pLightRad);
+		}
+
+	}
+
+	// Muy lejos (teletransporte del jugador 1...): aparece a su lado
+	if (p2._pmode == PM_STAND && !p1.hasNoLife()) {
+		const Displacement d = N64Iso(p2.position.tile) - N64Iso(p1.position.tile);
+		if (std::abs(d.deltaX) > N64MaxDx() + 96 || std::abs(d.deltaY) > N64MaxDy() + 64) {
+			N64P2PutNear(p2, p1);
+			StartStand(p2, p2._pdir);
+			N64P2Log("estaba fuera de la pantalla, aparece junto al jugador 1");
+			return;
+		}
+	}
+
+	int sx, sy;
+	unsigned bits;
+	if (n64_pad2_read(&sx, &sy, &bits) == 0) {
+		// sin mando 2 el jugador 2 sigue al 1 (si no, el 1 no podria alejarse de el)
+		if (p2._pmode == PM_STAND && p2.walkpath[0] == WALK_NONE && p2.destAction == ACTION_NONE
+		    && p2.position.tile.WalkingDistance(p1.position.future) > 2)
+			MakePlrPath(p2, p1.position.future, false);
+		return;
+	}
+
+	static unsigned prevBits;
+	if (N64P2ResyncPad) {
+		// acaba de cerrar sus paneles: lo que tenga apretado no cuenta como pulsacion nueva
+		N64P2ResyncPad = false;
+		prevBits = bits;
+	}
+	const unsigned pressed = bits & ~prevBits;
+	prevBits = bits;
+
+	// MJ6: mismos botones que el jugador 1 (README): A atacar, B hechizo elegido, Z pocion de vida, R pocion de mana,
+	// C izquierda accion secundaria (recoger objetos, cofres, puertas). Bits de n64_pad2_read: 0 A, 1 B, 2 Z, 10 L,
+	// 11 R, 12 C arriba, 13 C abajo, 14 C izquierda, 15 C derecha.
+	auto usePotion = [&p2](bool mana) {
+		for (int k = 0; k < MaxBeltItems; k++) {
+			Item &it = p2.SpdList[k];
+			const bool ok = mana ? IsAnyOf(it._iMiscId, IMISC_MANA, IMISC_FULLMANA, IMISC_REJUV, IMISC_FULLREJUV)
+			                     : IsAnyOf(it._iMiscId, IMISC_HEAL, IMISC_FULLHEAL, IMISC_REJUV, IMISC_FULLREJUV);
+			if (it.isEmpty() || !ok || !p2.CanUseItem(it))
+				continue;
+			PlaySFX(ItemInvSnds[ItemCAnimTbl[it._iCurs]]);
+			UseItem(p2, it._iMiscId, it._iSpell, INVITEM_BELT_FIRST + k);
+			p2.RemoveSpdBarItem(k);
+			return;
+		}
+	};
+	// cruceta (mapa/hechizos/personaje/inventario), L (lista de hechizos), C arriba (misiones): sus paneles
+	if ((pressed & (0xF0u | (1u << 10) | (1u << 12))) != 0) {
+		const unsigned want = pressed & (0xF0u | (1u << 10) | (1u << 12));
+		for (int b = 0; b < 16; b++) {
+			if ((want & (1u << b)) != 0) {
+				N64P2WantsPanel = b;
+				break;
+			}
+		}
+		return;
+	}
+	if ((pressed & (1u << 2)) != 0)
+		usePotion(false); // Z
+	if ((pressed & (1u << 11)) != 0)
+		usePotion(true); // R
+
+	// C izquierda: recoger el objeto mas cercano o abrir el cofre/puerta mas cercano (hasta 3 casillas)
+	if ((pressed & (1u << 14)) != 0 && p2._pmode == PM_STAND && p2.destAction == ACTION_NONE) {
+		int bestItem = -1;
+		int bestDist = 4;
+		const Point c = p2.position.tile;
+		for (int dy = -3; dy <= 3; dy++) {
+			for (int dx = -3; dx <= 3; dx++) {
+				const Point t = c + Displacement { dx, dy };
+				if (!InDungeonBounds(t) || dItem[t.x][t.y] <= 0)
+					continue;
+				const int ii = dItem[t.x][t.y] - 1;
+				const int d = c.WalkingDistance(t);
+				if (Items[ii].position == t && d < bestDist) {
+					bestDist = d;
+					bestItem = ii;
+				}
+			}
+		}
+		int bestObj = -1;
+		for (int k = 0; k < ActiveObjectCount; k++) {
+			const Object &obj = Objects[ActiveObjects[k]];
+			if (!obj.canInteractWith() || obj.IsDisabled())
+				continue;
+			const int d = c.WalkingDistance(obj.position);
+			if (d < bestDist) {
+				bestDist = d;
+				bestObj = ActiveObjects[k];
+				bestItem = -1;
+			}
+		}
+		if (bestItem >= 0) {
+			ClrPlrPath(p2);
+			if (bestDist > 1)
+				MakePlrPath(p2, Items[bestItem].position, false);
+			p2.destAction = ACTION_PICKUPAITEM;
+			p2.destParam1 = bestItem;
+		} else if (bestObj >= 0) {
+			const Object &obj = Objects[bestObj];
+			ClrPlrPath(p2);
+			if (bestDist > 1 || obj._oSolidFlag || obj._oDoorFlag)
+				MakePlrPath(p2, obj.position, !obj._oSolidFlag && !obj._oDoorFlag);
+			p2.destAction = ACTION_OPERATE;
+			p2.destParam1 = bestObj;
+		}
+		return;
+	}
+
+	// B: lanzar el hechizo elegido (el del heroe guardado) al monstruo mas cercano o hacia donde mira
+	if ((pressed & 2u) != 0 && p2.CanChangeAction() && p2.destAction == ACTION_NONE) {
+		const SpellID sp = p2._pRSpell;
+		const SpellType st = p2._pRSplType;
+		if (IsValidSpell(sp) && IsAnyOf(st, SpellType::Spell, SpellType::Charges)
+		    && (leveltype != DTYPE_TOWN || GetSpellData(sp).isAllowedInTown())
+		    && CheckSpell(p2, sp, st, false) == SpellCheckResult::Success) {
+			p2.queuedSpell.spellId = sp;
+			p2.queuedSpell.spellType = st;
+			p2.queuedSpell.spellFrom = 0;
+			ClrPlrPath(p2);
+			const int mi = leveltype != DTYPE_TOWN ? N64P2FindMonster(p2, 10) : -1;
+			if (mi >= 0) {
+				p2.destAction = ACTION_SPELLMON;
+				p2.destParam1 = mi;
+				p2.destParam2 = p2.GetSpellLevel(sp);
+			} else {
+				const Point t = p2.position.tile + Displacement(p2._pdir) * 3;
+				p2.destAction = ACTION_SPELL;
+				p2.destParam1 = t.x;
+				p2.destParam2 = t.y;
+				p2.destParam3 = p2.GetSpellLevel(sp);
+			}
+		} else if (IsValidSpell(sp)) {
+			p2.Say(HeroSpeech::NotEnoughMana);
+		}
+		return;
+	}
+
+	// MJ18: en el pueblo A habla con el aldeano mas cercano (como el jugador 1): tiendas, curar, misiones
+	if ((pressed & 1u) != 0 && leveltype == DTYPE_TOWN && p2._pmode == PM_STAND && p2.destAction == ACTION_NONE) {
+		int best = -1;
+		int bestDist = 4;
+		for (size_t i = 0; i < GetNumTowners(); i++) {
+			if (!IsTownerPresent(Towners[i]._ttype))
+				continue;
+			const int d = p2.position.tile.WalkingDistance(Towners[i].position);
+			if (d < bestDist) {
+				bestDist = d;
+				best = static_cast<int>(i);
+			}
+		}
+		if (best >= 0) {
+			ClrPlrPath(p2);
+			if (bestDist >= 2)
+				MakePlrPath(p2, Towners[best].position, false);
+			p2.destAction = ACTION_TALK;
+			p2.destParam1 = best;
+			N64P2Log("va a hablar con un aldeano");
+		}
+		return;
+	}
+
+	// MJ10: una pulsacion de A durante otro golpe queda guardada y sale en cuanto termina (antes se perdia)
+	static bool pendingAttack;
+	if ((pressed & 1u) != 0)
+		pendingAttack = leveltype != DTYPE_TOWN;
+	const bool attack = ((bits & 1u) != 0 || pendingAttack) && leveltype != DTYPE_TOWN;
+	if (attack) {
+		// MJ11: como el jugador 1, el golpe siguiente se encadena en cuanto el actual ya pego (CanChangeAction),
+		// sin esperar a que termine toda la animacion
+		if (!p2.CanChangeAction() || p2.destAction != ACTION_NONE)
+			return;
+		pendingAttack = false;
+		const bool ranged = p2.UsesRangedWeapon();
+		const int mi = N64P2FindMonster(p2, ranged ? 7 : 2);
+		ClrPlrPath(p2);
+		if (mi >= 0) {
+			const Point mpos = Monsters[mi].position.future;
+			if (!ranged && p2.position.tile.WalkingDistance(mpos) > 1)
+				MakePlrPath(p2, mpos, false);
+			p2.destAction = ranged ? ACTION_RATTACKMON : ACTION_ATTACKMON;
+			p2.destParam1 = mi;
+		} else {
+			const Point t = p2.position.tile + p2._pdir;
+			p2.destAction = ranged ? ACTION_RATTACK : ACTION_ATTACK;
+			p2.destParam1 = t.x;
+			p2.destParam2 = t.y;
+		}
+		if (!logged) {
+			logged = true;
+			N64P2Log("primer ataque");
+		}
+		return;
+	}
+
+	const int dx = sx > 40 ? 1 : (sx < -40 ? -1 : 0); // derecha
+	const int dy = sy > 40 ? 1 : (sy < -40 ? -1 : 0); // arriba
+	if (dx == 0 && dy == 0) {
+		if (p2.walkpath[0] != WALK_NONE && p2.destAction == ACTION_NONE)
+			ClrPlrPath(p2); // soltar la palanca: se para al llegar a la casilla
+		return;
+	}
+	static const Direction dirs[3][3] = {
+		// dy = -1 (abajo)        0                  1 (arriba)
+		{ Direction::SouthWest, Direction::West, Direction::NorthWest }, // dx = -1
+		{ Direction::South, Direction::South, Direction::North },        // dx = 0
+		{ Direction::SouthEast, Direction::East, Direction::NorthEast }, // dx = 1
+	};
+	const Direction pdir = dirs[dx + 1][dy + 1];
+	if (!p2.isWalking() && p2.CanChangeAction())
+		p2._pdir = pdir;
+	// MJ10: si cambia la direccion con un paso ya pedido, se cambia ese paso (antes giraba una casilla tarde)
+	static Direction queuedDir = Direction::South;
+	if (p2.walkpath[0] != WALK_NONE && p2.destAction == ACTION_NONE && queuedDir != pdir)
+		ClrPlrPath(p2);
+	if (p2.walkpath[0] != WALK_NONE || p2.destAction != ACTION_NONE)
+		return; // ya va hacia una casilla
+	const Point target = p2.position.future + pdir;
+	if (!PosOkPlayer(p2, target) || N64Local2PBlockStep(p2, target)) {
+		if (p2._pmode == PM_STAND)
+			StartStand(p2, pdir);
+		return;
+	}
+	MakePlrPath(p2, target, true);
+	p2.destAction = ACTION_NONE;
+	queuedDir = pdir;
+}
+#endif
+
+} // namespace devilution
+

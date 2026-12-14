@@ -1272,6 +1272,16 @@ Displacement GetAutomapScreen()
 	return screen;
 }
 
+// MJ20: centro del mapa (el jugador 2 si el 1 esta muerto)
+Point AmViewPos()
+{
+#ifdef __N64__
+	if (N64P1DeadP2Alive())
+		return Players[1].position.tile;
+#endif
+	return ViewPosition;
+}
+
 void SearchAutomapItem(const Surface &out, const Displacement &myPlayerOffset, int searchRadius, tl::function_ref<bool(Point position)> highlightTile)
 {
 	const Player &player = *MyPlayer;
@@ -1297,8 +1307,8 @@ void SearchAutomapItem(const Surface &out, const Displacement &myPlayerOffset, i
 			if (!highlightTile({ i, j }))
 				continue;
 
-			const int px = i - (2 * AutomapOffset.deltaX) - ViewPosition.x;
-			const int py = j - (2 * AutomapOffset.deltaY) - ViewPosition.y;
+			const int px = i - (2 * AutomapOffset.deltaX) - AmViewPos().x;
+			const int py = j - (2 * AutomapOffset.deltaY) - AmViewPos().y;
 
 			Point screen = {
 				(myPlayerOffset.deltaX * scale / 100 / 2) + ((px - py) * AmLine(AmLineLength::DoubleTile)),
@@ -1344,8 +1354,8 @@ void DrawAutomapPlr(const Surface &out, const Displacement &myPlayerOffset, cons
 
 	const Point tile = player.position.tile;
 
-	const int px = tile.x - (2 * AutomapOffset.deltaX) - ViewPosition.x;
-	const int py = tile.y - (2 * AutomapOffset.deltaY) - ViewPosition.y;
+	const int px = tile.x - (2 * AutomapOffset.deltaX) - AmViewPos().x;
+	const int py = tile.y - (2 * AutomapOffset.deltaY) - AmViewPos().y;
 
 	Displacement playerOffset = {};
 	if (player.isWalking())
@@ -1548,6 +1558,80 @@ std::unique_ptr<AutomapTile[]> LoadAutomapData(size_t &tileCount)
 bool AutomapActive;
 AutomapType CurrentAutomapType = AutomapType::Opaque;
 uint8_t AutomapView[DMAXX][DMAXY];
+
+#ifdef __N64__
+namespace {
+constexpr int N64MapSlots = 48; // 0..24 pisos normales, 25.. pisos especiales
+struct N64MapStashData {
+	uint32_t hash;
+	uint8_t cells[DMAXX * DMAXY / 2]; // 4 bits por casilla (MapExplorationType va de 0 a 4)
+};
+N64MapStashData *N64Maps[N64MapSlots];
+uint32_t N64LevelHash; // huella del piso actual tal como se genero (las puertas abiertas cambian dungeon)
+int N64MapSlot()
+{
+	const int s = setlevel ? 25 + static_cast<int>(setlvlnum) : static_cast<int>(currlevel);
+	return s >= 0 && s < N64MapSlots ? s : -1;
+}
+uint32_t N64DungeonHash()
+{
+	uint32_t h = 2166136261U;
+	for (int i = 0; i < DMAXX; i++)
+		for (int j = 0; j < DMAXY; j++)
+			h = (h ^ dungeon[i][j]) * 16777619U;
+	return h;
+}
+} // namespace
+
+void N64AutomapClear()
+{
+	for (auto &m : N64Maps) {
+		free(m);
+		m = nullptr;
+	}
+}
+
+void N64AutomapStash()
+{
+	const int s = N64MapSlot();
+	if (s < 0)
+		return;
+	if (N64Maps[s] == nullptr)
+		N64Maps[s] = static_cast<N64MapStashData *>(malloc(sizeof(N64MapStashData)));
+	N64MapStashData *m = N64Maps[s];
+	if (m == nullptr)
+		return;
+	m->hash = N64LevelHash;
+	int k = 0;
+	for (int i = 0; i < DMAXX; i++)
+		for (int j = 0; j < DMAXY; j++, k++) {
+			const uint8_t v = AutomapView[i][j] & 15;
+			if ((k & 1) == 0)
+				m->cells[k >> 1] = v;
+			else
+				m->cells[k >> 1] |= static_cast<uint8_t>(v << 4);
+		}
+}
+
+bool N64AutomapLevelReady(bool restore)
+{
+	N64LevelHash = N64DungeonHash();
+	const int s = N64MapSlot();
+	if (!restore || s < 0 || N64Maps[s] == nullptr)
+		return false;
+	const N64MapStashData *m = N64Maps[s];
+	if (m->hash != N64LevelHash)
+		return false; // el piso no ha salido igual: mejor sin mapa que con uno equivocado
+	int k = 0;
+	for (int i = 0; i < DMAXX; i++)
+		for (int j = 0; j < DMAXY; j++, k++) {
+			const uint8_t v = (k & 1) == 0 ? (m->cells[k >> 1] & 15) : (m->cells[k >> 1] >> 4);
+			if (v > AutomapView[i][j])
+				AutomapView[i][j] = v;
+		}
+	return true;
+}
+#endif
 int AutoMapScale;
 int MinimapScale;
 Displacement AutomapOffset;
@@ -1751,7 +1835,16 @@ void AutomapZoomOut()
 
 void DrawAutomap(const Surface &out)
 {
-	Automap = { (ViewPosition.x - 8) / 2, (ViewPosition.y - 8) / 2 };
+#ifdef __N64__
+	// MJ20: con el jugador 1 muerto, el mapa sigue al jugador 2
+	const bool n64AmP2 = N64P1DeadP2Alive();
+	const Point amView = AmViewPos();
+	const Player &amPlayer = n64AmP2 ? Players[1] : *MyPlayer;
+#else
+	const Point amView = ViewPosition;
+	const Player &amPlayer = *MyPlayer;
+#endif
+	Automap = { (amView.x - 8) / 2, (amView.y - 8) / 2 };
 	if (leveltype != DTYPE_TOWN) {
 		Automap += { -4, -4 };
 	}
@@ -1767,7 +1860,7 @@ void DrawAutomap(const Surface &out)
 
 	Automap += AutomapOffset;
 
-	const Player &myPlayer = *MyPlayer;
+	const Player &myPlayer = amPlayer;
 	Displacement myPlayerOffset = {};
 	if (myPlayer.isWalking())
 		myPlayerOffset = GetOffsetForWalking(myPlayer.AnimInfo, myPlayer._pdir, true);
@@ -1829,11 +1922,11 @@ void DrawAutomap(const Surface &out)
 		screen.x -= AmOffset(AmWidthOffset::DoubleTileRight, AmHeightOffset::None).deltaX * (cells / 2) + AmOffset(AmWidthOffset::FullTileLeft, AmHeightOffset::None).deltaX;
 		screen.y -= AmOffset(AmWidthOffset::None, AmHeightOffset::DoubleTileDown).deltaY * (cells / 2) + AmOffset(AmWidthOffset::None, AmHeightOffset::FullTileDown).deltaY;
 	}
-	if ((ViewPosition.x & 1) != 0) {
+	if ((amView.x & 1) != 0) {
 		screen.x -= AmOffset(AmWidthOffset::HalfTileRight, AmHeightOffset::None).deltaX;
 		screen.y -= AmOffset(AmWidthOffset::None, AmHeightOffset::HalfTileDown).deltaY;
 	}
-	if ((ViewPosition.y & 1) != 0) {
+	if ((amView.y & 1) != 0) {
 		screen.x += AmOffset(AmWidthOffset::HalfTileRight, AmHeightOffset::None).deltaX;
 		screen.y -= AmOffset(AmWidthOffset::None, AmHeightOffset::HalfTileDown).deltaY;
 	}

@@ -43,7 +43,15 @@
 #include "utils/ui_fwd.h"
 #include "utils/utf8.hpp"
 
+#ifdef __N64__
+#include "n64_lite.h" // Clasica v1.0: sin el ajuste de guardado (se guarda en la SD)
+#endif
+
 namespace devilution {
+#ifdef __N64__
+extern "C" int n64_save_store(void);       // MJ21
+extern "C" int n64_save_set_store(int s);  // MJ21
+#endif
 namespace {
 
 constexpr size_t IndexKeyOrPadInput = 1;
@@ -98,8 +106,13 @@ bool IsValidEntry(OptionEntryBase *pOptionEntry)
 #ifdef __N64__
 	// N64 (f2v29): de momento solo la resolucion; f2v70: y el idioma (espanol / ingles)
 	// v0.9.6: y el menu Control (cruceta / palanca, Z / L)
+	// MJ21 (Vanar): y donde se guardan las partidas (MJ23: siempre visible; sin FlashRAM no deja poner "si")
 	return pOptionEntry == &GetOptions().Graphics.resolution || pOptionEntry == &GetOptions().Language.code
-	    || pOptionEntry == &GetOptions().Controller.n64DpadMove || pOptionEntry == &GetOptions().Controller.n64SwapZL;
+	    || pOptionEntry == &GetOptions().Controller.n64DpadMove || pOptionEntry == &GetOptions().Controller.n64SwapZL
+#if N64_LITE
+	    || pOptionEntry == &GetOptions().Gameplay.n64SaveCartridge
+#endif
+	    ;
 #endif
 	auto flags = pOptionEntry->GetFlags();
 	if (HasAnyOf(flags, OptionEntryFlags::NeedDiabloMpq) && !HaveIntro())
@@ -373,8 +386,33 @@ void FullscreenChanged()
 
 } // namespace
 
+#ifdef __N64__
+namespace {
+void N64SaveCartridgeChanged()
+{
+	// MJ21: el ajuste cambia de verdad donde se guarda; si no se puede (no hay Controller Pak...), vuelve atras
+	OptionEntryBoolean &opt = GetOptions().Gameplay.n64SaveCartridge;
+	const int want = *opt ? 1 : 0;
+	if (n64_save_set_store(want) <= 0 && n64_save_store() != want)
+		opt.SetValue(n64_save_store() == 1);
+}
+} // namespace
+#endif
+
 void UiSettingsMenu()
 {
+#ifdef __N64__
+	{
+		static bool hooked;
+		OptionEntryBoolean &opt = GetOptions().Gameplay.n64SaveCartridge;
+		if (*opt != (n64_save_store() == 1))
+			opt.SetValue(n64_save_store() == 1); // que muestre donde se guarda de verdad
+		if (!hooked) {
+			hooked = true;
+			opt.SetValueChangedCallback(N64SaveCartridgeChanged);
+		}
+	}
+#endif
 	backToMain = false;
 	shownMenu = ShownMenuType::Categories;
 	selectedCategory = nullptr;

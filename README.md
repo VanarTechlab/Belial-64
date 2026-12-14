@@ -3,7 +3,7 @@
 Port gratuito de **Diablo** para **Nintendo 64**, por **Vanar** ([VanarTechlab](https://www.youtube.com/@VanarTechlab)).
 Basado en [DevilutionX](https://github.com/diasurgical/devilutionX) y hecho con [libdragon](https://github.com/DragonMinded/libdragon).
 
-**Versión actual: 0.9.8** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
+**Versión actual: 1.0** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
 
 > **Esta es una versión modificada de DevilutionX.** Ver [MODIFICACIONES.md](MODIFICACIONES.md).
 > Proyecto no oficial hecho por un fan, sin relación con Blizzard Entertainment ni con Nintendo.
@@ -14,14 +14,16 @@ La versión lista para jugar está en **[Releases](https://github.com/VanarTechl
 Es gratis y de libre distribución, y lo será siempre. **No incluye archivos de Blizzard**: necesitas tu propio
 `DIABDAT.MPQ` de una copia original de Diablo (por ejemplo, la de GOG).
 
-Necesitas:
+Hay dos versiones:
 
-- Nintendo 64 con **Expansion Pak** (obligatorio).
-- Cartucho flash con tarjeta SD (**EverDrive 64 / ED64 Plus**).
-- Un PC con Windows para el instalador.
+- **Belial 64 Lite** (recomendada): una ROM de 64 MB con todo dentro, **sin tarjeta SD**. Sirve para cualquier
+  flashcart y para cartuchos de reproducción de 64 MB. Guarda en el cartucho (FlashRAM o SRAM) o en el Controller Pak.
+  Va algo recortada para caber (menos cinemáticas, armadura media siempre, muertes de monstruos más cortas).
+- **Belial 64 Clásica**: para **EverDrive 64 / ED64 Plus** con tarjeta SD; el juego completo se lee de la SD.
 
-El zip trae `Instalar Belial 64.exe`: eliges tu `DIABDAT.MPQ` y dónde instalar (la SD o una carpeta), y crea
-la carpeta `devilutionx` (va en la raíz de la SD) y la ROM `belial64.z64`.
+Necesitas una Nintendo 64 con **Expansion Pak** (obligatorio) y un PC con Windows para el instalador.
+El zip trae `Instalar Belial 64.exe`: eliges la versión, tu `DIABDAT.MPQ` y dónde dejar el resultado. La Lite crea
+`belial64_lite.z64`; la Clásica crea la carpeta `devilutionx` (va en la raíz de la SD) y la ROM `belial64.z64`.
 
 ## Qué tiene
 
@@ -37,6 +39,23 @@ la carpeta `devilutionx` (va en la raíz de la SD) y la ROM `belial64.z64`.
 - Wirt en el centro del pueblo y Farnham en un sitio nuevo.
 - Dos misiones nuevas traídas de **Hellspawn** (el port de Vanar para Nintendo DSi): la guarida del Carnicero y las Luces del Bosque.
 - Vibración con **Rumble Pak**.
+
+## Novedades de la 1.0
+
+- **Belial 64 Lite**: todo en una ROM de 64 MB, sin SD, con guardado en el cartucho (FlashRAM o SRAM) o en el
+  Controller Pak.
+- **Multijugador local para 2** (Multi Player): cada uno con su mando y su héroe.
+- Imagen de arranque que comprueba el Expansion Pak, el Controller Pak y el Rumble Pak.
+- Paredes transparentes en damero, como el Diablo original (se dibujan más rápido).
+- Más memoria libre: el español y los gráficos gastan menos.
+- Logo de Blizzard al encender y la escena del Carnicero, también en el menú Cinemáticas.
+- Mapa en C arriba y misiones en la cruceta arriba.
+- **Menús más rápidos** (de 5-6 a 18-20 fps en las tiendas del pueblo) y **peleas con menos tirones**: los gráficos de
+  monstruos van en la ROM en bloques de una dirección de la animación y se descomprimen la mitad de veces.
+- La N64 va al límite con Diablo: en peleas contra muchos enemigos a la vez el juego se pone más lento. Conviene
+  atraerlos de a pocos (por ejemplo, en pasillos y puertas).
+- Arreglos: ventana de los objetos únicos, congelado al guardar, pantalla azul al cargar en un jugador una partida de
+  Multi Player, y otros.
 
 ## Novedades de la 0.9.8
 
@@ -103,24 +122,30 @@ Rama `main` = DevilutionX + los cambios de Belial 64. Los cambios en el motor es
 | Ruta | Qué es |
 |---|---|
 | `n64/sdl_n64.c` | Capa SDL 1.2 propia para la N64: vídeo con el RDP, mando, SD del cartucho (DMA), memoria del cartucho como caché, hilos, audio, música, cinemáticas |
+| `n64/lite_n64.inc` | Lite: disco virtual `lite:/` sobre la ROM (archivos comprimidos y gráficos en bloques B64B/B64V con su caché) |
+| `n64/flash_n64.inc`, `n64/mpk*.inc` | Guardado en el cartucho (FlashRAM/SRAM) y en el Controller Pak (comprimido) |
+| `n64/splash_n64.inc`, `n64/belial.spl` | Imagen de arranque (comprueba Expansion Pak, Controller Pak y Rumble Pak) |
+| `n64/hacer_lix.py` | Índice del español (`es.lix`) que va dentro de la ROM |
 | `n64/sdl/include/` | Cabeceras de SDL 1.2 (LGPL-2.1) para compilar contra la capa propia |
 | `CMake/platforms/n64.cmake` | Opciones de DevilutionX para la N64 |
 | `n64/n64.toolchain.cmake` | Toolchain de CMake (libdragon) |
 | `n64/compilar_sdl.sh`, `n64/configurar.sh`, `n64/compilar.sh` | Scripts de compilación |
 | `n64/traduccion/` | Traducción al español (`es_n64.po` = la de DevilutionX + textos de Belial 64) y `msgfmt.py` |
-| `n64/instalador/` | Instalador para Windows (Go): desempaqueta el MPQ y convierte gráficos, música, cinemáticas y la escena oculta del Carnicero |
+| `n64/instalador/` | Instalador para Windows (Go): desempaqueta el MPQ y convierte gráficos, música, cinemáticas y la escena oculta del Carnicero; para la Lite arma además el disco de datos y la ROM de 64 MB |
 
 ## Compilar (Linux / WSL)
 
 El enlazado envuelve varias funciones de la libc (`-Wl,--wrap=malloc,realloc,free,memalign,fread,fopen,...`, ver
 `n64/n64.toolchain.cmake`): si rehaces `build-n64` a mano, comprueba que esas opciones siguen en `CMAKE_EXE_LINKER_FLAGS`.
-Para una versión de pruebas con el registro de diagnóstico completo, compila `n64/sdl_n64.c` con `-DN64_RELEASE=0`.
+Para una versión de pruebas con el registro de diagnóstico completo: `REL=0 n64/compilar_sdl.sh`.
 
 1. Instala el toolchain de libdragon en `/opt/libdragon` (o pon la ruta en `N64_INST`) y libdragon rama
-   **preview** (probado con el commit `39d0d60`): `make install tools-install`.
+   **preview** (probado con el commit `39d0d60`): `make install tools-install`. La Lite usa cabeceras internas de
+   libdragon: pon en `LIBDRAGON_SRC` la carpeta `src` de libdragon (por defecto `~/libdragon/src`).
 2. `n64/compilar_sdl.sh`
-3. `n64/configurar.sh` (solo la primera vez; crea `build-n64`).
-4. `n64/compilar.sh` → `n64/salida/belial64.z64` y `n64/salida/es.gmo`.
+3. `n64/configurar.sh` (solo la primera vez; crea `build-n64` para la Lite y `build-clasica` para la Clásica).
+4. `n64/compilar.sh` → en `n64/salida`: `belial64.z64` (Clásica), `codigo.bin` (motor de la Lite: el instalador lo junta
+   con los datos de tu `DIABDAT.MPQ`), `es.gmo` y `es.lix`.
 
 Instalador (con Go 1.22 o más nuevo, desde `n64/instalador`):
 
@@ -128,8 +153,10 @@ Instalador (con Go 1.22 o más nuevo, desde `n64/instalador`):
     GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o preparar_sd.exe .
 
 El zip del Release lleva además `ffmpeg.exe` y `unpack_and_minify_mpq.exe` (de
-[devilutionx-mpq-tools](https://github.com/diasurgical/devilutionx-mpq-tools)) en `herramientas\`, y los assets
-de DevilutionX en `datos\devilutionx\assets`.
+[devilutionx-mpq-tools](https://github.com/diasurgical/devilutionx-mpq-tools)) y las herramientas de libdragon
+(`mkasset`, `mkdfs`, `audioconv64`, `n64tool`, `ed64romconfig`) en `herramientas\`; los assets de DevilutionX en
+`datos\devilutionx\assets` y `datos\lite\assets`; la ROM de la Clásica en `datos\belial64.z64`; y para la Lite
+`datos\lite\codigo.bin`, `belial.spl` y `es.lix`.
 
 ## Licencias
 
@@ -148,7 +175,8 @@ Las donaciones son voluntarias y no desbloquean nada: <https://vanar-techlab-sho
 
 ---
 
-*English:* Free, non-commercial port of Diablo (DevilutionX) to Nintendo 64 (Expansion Pak + EverDrive 64 required).
-Bring your own `DIABDAT.MPQ`. v0.9.8 adds a 2x4 belt in the inventory, a Control menu (D-pad movement,
-swap Z and L), 416x312 and 488x274 widescreen resolutions, a cleaner interface and 2-3 more fps. This is a modified version of DevilutionX; see `MODIFICACIONES.md`.
+*English:* Free, non-commercial port of Diablo (DevilutionX) to Nintendo 64 (Expansion Pak required).
+Bring your own `DIABDAT.MPQ`. v1.0 adds **Belial 64 Lite** (everything in a 64 MB ROM, no SD card, saves on the
+cartridge or the Controller Pak), local 2-player Multi Player, a boot screen, checkerboard transparent walls, faster
+menus and smoother fights. The Classic version still runs from the EverDrive 64 SD card. This is a modified version of DevilutionX; see `MODIFICACIONES.md`.
 Unofficial fan project, not affiliated with or endorsed by Blizzard Entertainment or Nintendo.
