@@ -3,7 +3,7 @@
 Port gratuito de **Diablo** para **Nintendo 64**, por **Vanar** ([VanarTechlab](https://www.youtube.com/@VanarTechlab)).
 Basado en [DevilutionX](https://github.com/diasurgical/devilutionX) y hecho con [libdragon](https://github.com/DragonMinded/libdragon).
 
-**Versión actual: 1.0b** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
+**Versión actual: 1.0** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
 
 > **Esta es una versión modificada de DevilutionX.** Ver [MODIFICACIONES.md](MODIFICACIONES.md).
 > Proyecto no oficial hecho por un fan, sin relación con Blizzard Entertainment ni con Nintendo.
@@ -41,16 +41,6 @@ El zip trae `Instalar Belial 64.exe`: eliges la versión, tu `DIABDAT.MPQ` y dó
 - Dos misiones nuevas traídas de **Hellspawn** (el port de Vanar para Nintendo DSi): la guarida del Carnicero y las Luces del Bosque.
 - Vibración con **Rumble Pak**.
 
-## Novedades de la 1.0b
-
-- **Más fluido** (medido en una consola real, en el piso 9): menús del pueblo de 5-6 a 18-20 fps, calabozo con el
-  inventario abierto de 7 a 13 fps y peleas grandes de 3-5 a 5-8 fps.
-- Gráficos de monstruos y del héroe en un formato nuevo (**B64V**): bloques de tamaño variable, una dirección de la
-  animación por bloque, y una caché que en las peleas aprovecha 216 KiB.
-- El mundo se congela mientras hay un menú abierto y el héroe está quieto.
-- Probada (Lite): partida completa hasta derrotar a Diablo y ver el final, sin cuelgues.
-- La Clásica está pendiente de probar en su última versión.
-
 ## Novedades de la 1.0
 
 - **Belial 64 Lite**: todo en una ROM de 64 MB, sin SD, con guardado en el cartucho (FlashRAM o SRAM) o en el
@@ -61,12 +51,17 @@ El zip trae `Instalar Belial 64.exe`: eliges la versión, tu `DIABDAT.MPQ` y dó
 - Más memoria libre: el español y los gráficos gastan menos.
 - Logo de Blizzard al encender y la escena del Carnicero, también en el menú Cinemáticas.
 - Mapa en C arriba y misiones en la cruceta arriba.
-- **Menús más rápidos** (de 5-6 a 18-20 fps en las tiendas del pueblo) y **peleas con menos tirones**: los gráficos de
-  monstruos van en la ROM en bloques de una dirección de la animación y se descomprimen la mitad de veces.
+- **Más fluido** (medido en una consola real, en el piso 9): menús del pueblo de 5-6 a 18-20 fps, calabozo con el
+  inventario abierto de 7 a 13 fps y peleas grandes de 3-5 a 5-8 fps.
+- Gráficos de monstruos y del héroe en un formato nuevo (**B64V**): bloques de tamaño variable, una dirección de la
+  animación por bloque, y una caché que en las peleas aprovecha 216 KiB.
+- El mundo se congela mientras hay un menú abierto y el héroe está quieto.
 - La N64 va al límite con Diablo: en peleas contra muchos enemigos a la vez el juego se pone más lento. Conviene
   atraerlos de a pocos (por ejemplo, en pasillos y puertas).
 - Arreglos: ventana de los objetos únicos, congelado al guardar, pantalla azul al cargar en un jugador una partida de
   Multi Player, y otros.
+- Probada (Lite): partida completa hasta derrotar a Diablo y ver el final, sin cuelgues. La Clásica está pendiente de
+  probar en su última versión.
 
 ## Novedades de la 0.9.8
 
@@ -187,9 +182,8 @@ Las donaciones son voluntarias y no desbloquean nada: <https://vanar-techlab-sho
 ---
 
 *English:* Free, non-commercial port of Diablo (DevilutionX) to Nintendo 64 (Expansion Pak required).
-Bring your own `DIABDAT.MPQ`. v1.0b is smoother (town menus 5-6 → 18-20 fps, big fights 3-5 → 5-8 fps, measured
-on real hardware) and was tested with a full playthrough of the Lite version; the Classic version is not yet tested in
-its latest version. v1.0 added **Belial 64 Lite** (everything in a 64 MB ROM, no SD card, saves on the
+Bring your own `DIABDAT.MPQ`. v1.0 adds **Belial 64 Lite** (everything in a 64 MB ROM, no SD card, saves on the
 cartridge or the Controller Pak), local 2-player Multi Player, a boot screen, checkerboard transparent walls, faster
-menus and smoother fights. The Classic version still runs from the EverDrive 64 SD card. This is a modified version of DevilutionX; see `MODIFICACIONES.md`.
+menus and smoother fights (town menus 5-6 → 18-20 fps, big fights 3-5 → 5-8 fps, measured on real hardware). The Lite
+version was tested with a full playthrough; the Classic version is not yet tested in its latest version. The Classic version still runs from the EverDrive 64 SD card. This is a modified version of DevilutionX; see `MODIFICACIONES.md`.
 Unofficial fan project, not affiliated with or endorsed by Blizzard Entertainment or Nintendo.
