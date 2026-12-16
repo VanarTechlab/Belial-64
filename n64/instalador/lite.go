@@ -208,67 +208,117 @@ func RunLite(o *Options) error {
 	}
 	prog(73)
 
-	// 6. cinematicas
-	o.Log(tr("[5/7] Convirtiendo las cinemáticas (tarda varios minutos)...", "[5/7] Converting the cinematics (takes several minutes)..."))
+	// 6-8. cinematicas, disco DFS y ROM. Si la ROM pasa del maximo (las herramientas de Windows no comprimen
+	// exactamente igual que las de Linux con las que se midio), se vuelven a convertir las cinematicas largas
+	// con menos kbps, lo justo para que quepa con un margen.
 	cine := filepath.Join(n64, "cine")
 	if err := os.MkdirAll(cine, 0o755); err != nil {
 		return err
 	}
 	gendata := findCI(diabdat, "gendata")
-	for i, c := range liteCines {
-		src := findCI(gendata, c.name+".smk")
-		if src == "" {
-			return fmt.Errorf(tr("falta gendata\\%s.smk en tu MPQ", "gendata\\%s.smk is missing in your MPQ"), c.name)
-		}
-		o.logf(tr("    cinemática %s (%d de %d)", "    cinematic %s (%d of %d)"), c.name, i+1, len(liteCines)+1)
-		if err := liteCine(o, tools, src, cine, c.name, c.kbps); err != nil {
-			return err
-		}
-		prog(73 + (i+1)*3)
-	}
-	o.logf(tr("    escena del Carnicero (%d de %d)", "    the Butcher's scene (%d of %d)"), len(liteCines)+1, len(liteCines)+1)
 	smk := filepath.Join(work, "carnicero.smk")
+	hayCarnicero := true
 	if err := extractHidden(o.MPQ, 77, smk); err != nil {
+		hayCarnicero = false
 		o.logf(tr("    AVISO: no se pudo sacar la escena del Carnicero (%v); la misión funciona igual, sin vídeo",
 			"    WARNING: could not extract the Butcher's scene (%v); the quest works anyway, without video"), err)
-	} else if err := liteCine(o, tools, smk, cine, "carnicero", 800); err != nil {
-		return err
 	}
-	prog(92)
-
-	// 7. todo en minusculas (el disco virtual busca en minusculas) y disco DFS
-	o.Log(tr("[6/7] Armando el disco de datos...", "[6/7] Building the data disk..."))
-	if err := lowerTree(fs); err != nil {
-		return err
-	}
-	if h, n, err := liteFingerprint(fs); err == nil {
-		o.logf(tr("    huella de los datos: %s (%d archivos, sin las cinemáticas)", "    data fingerprint: %s (%d files, without the cinematics)"), h, n)
-	}
-	dfs := filepath.Join(work, "lite.dfs")
-	if err := runLD(o, tools["mkdfs"], dfs, fs); err != nil {
-		return fmt.Errorf("mkdfs: %v", err)
-	}
-	prog(95)
-
-	// 8. ROM
-	o.Log(tr("[7/7] Armando la ROM belial64_lite.z64...", "[7/7] Building the belial64_lite.z64 ROM..."))
 	rom := filepath.Join(o.Dest, "belial64_lite.z64")
 	tmpRom := filepath.Join(work, "belial64_lite.z64")
-	if err := runLD(o, tools["n64tool"], "--toc", "--title", "BELIAL 64", "--output", tmpRom,
-		"--align", "256", filepath.Join(lite, "codigo.bin"), "--align", "256", dfs,
-		"--align", "16", filepath.Join(lite, "belial.spl"), "--align", "16", filepath.Join(lite, "es.lix")); err != nil {
-		return fmt.Errorf("n64tool: %v", err)
-	}
-	if err := runLD(o, tools["ed64romconfig"], "--savetype", "flashram", tmpRom); err != nil {
-		return fmt.Errorf("ed64romconfig: %v", err)
-	}
-	st, err := os.Stat(tmpRom)
-	if err != nil {
-		return err
-	}
-	if st.Size() > liteRomMax {
-		return fmt.Errorf(tr("la ROM salió demasiado grande (%d bytes, máximo %d): avisa a Vanar",
-			"the ROM came out too big (%d bytes, maximum %d): please tell Vanar"), st.Size(), liteRomMax)
+	dfs := filepath.Join(work, "lite.dfs")
+	objetivo := map[string]int{} // kbps de cada cinematica en el siguiente intento (vacio = los de siempre)
+	var st os.FileInfo
+	for intento := 0; ; intento++ {
+		o.Log(tr("[5/7] Convirtiendo las cinemáticas (tarda varios minutos)...", "[5/7] Converting the cinematics (takes several minutes)..."))
+		for i, c := range liteCines {
+			src := findCI(gendata, c.name+".smk")
+			if src == "" {
+				return fmt.Errorf(tr("falta gendata\\%s.smk en tu MPQ", "gendata\\%s.smk is missing in your MPQ"), c.name)
+			}
+			if intento > 0 && c.name == "logo" {
+				continue // el logo es corto: no se toca
+			}
+			o.logf(tr("    cinemática %s (%d de %d)", "    cinematic %s (%d of %d)"), c.name, i+1, len(liteCines)+1)
+			if err := liteCine(o, tools, src, cine, c.name, cineKbps(objetivo, c.name, c.kbps)); err != nil {
+				return err
+			}
+			prog(73 + (i+1)*3)
+		}
+		if hayCarnicero {
+			o.logf(tr("    escena del Carnicero (%d de %d)", "    the Butcher's scene (%d of %d)"), len(liteCines)+1, len(liteCines)+1)
+			if err := liteCine(o, tools, smk, cine, "carnicero", cineKbps(objetivo, "carnicero", 800)); err != nil {
+				return err
+			}
+		}
+		prog(92)
+
+		// 7. todo en minusculas (el disco virtual busca en minusculas) y disco DFS
+		o.Log(tr("[6/7] Armando el disco de datos...", "[6/7] Building the data disk..."))
+		if err := lowerTree(fs); err != nil {
+			return err
+		}
+		if intento == 0 {
+			if h, n, err := liteFingerprint(fs); err == nil {
+				o.logf(tr("    huella de los datos: %s (%d archivos, sin las cinemáticas)", "    data fingerprint: %s (%d files, without the cinematics)"), h, n)
+			}
+		}
+		os.Remove(dfs)
+		if err := runLD(o, tools["mkdfs"], dfs, fs); err != nil {
+			return fmt.Errorf("mkdfs: %v", err)
+		}
+		prog(95)
+
+		// 8. ROM
+		o.Log(tr("[7/7] Armando la ROM belial64_lite.z64...", "[7/7] Building the belial64_lite.z64 ROM..."))
+		os.Remove(tmpRom)
+		if err := runLD(o, tools["n64tool"], "--toc", "--title", "BELIAL 64", "--output", tmpRom,
+			"--align", "256", filepath.Join(lite, "codigo.bin"), "--align", "256", dfs,
+			"--align", "16", filepath.Join(lite, "belial.spl"), "--align", "16", filepath.Join(lite, "es.lix")); err != nil {
+			return fmt.Errorf("n64tool: %v", err)
+		}
+		if err := runLD(o, tools["ed64romconfig"], "--savetype", "flashram", tmpRom); err != nil {
+			return fmt.Errorf("ed64romconfig: %v", err)
+		}
+		var err error
+		st, err = os.Stat(tmpRom)
+		if err != nil {
+			return err
+		}
+		if st.Size() <= liteRomMax {
+			break
+		}
+		sobra := st.Size() - liteRomMax
+		video := cineVideoBytes(cine)
+		if intento >= 3 || video <= 0 {
+			return fmt.Errorf(tr("la ROM salió demasiado grande (%d bytes, máximo %d): avisa a Vanar",
+				"the ROM came out too big (%d bytes, maximum %d): please tell Vanar"), st.Size(), liteRomMax)
+		}
+		// lo que sobra mas 256 KiB de margen (+10% por si ffmpeg no llega), repartido entre las cinematicas largas.
+		// Ojo: ffmpeg casi nunca llega a los kbps pedidos (MEDIDO: la intro sale a ~377 de 800), asi que el
+		// objetivo nuevo se calcula sobre los kbps REALES de cada cinematica, no sobre los pedidos.
+		quitar := float64(sobra+256*1024) * 1.10
+		factor := 1 - quitar/float64(video)
+		if factor < 0.5 {
+			factor = 0.5
+		}
+		nombres := []string{"carnicero"}
+		for _, c := range liteCines {
+			if c.name != "logo" {
+				nombres = append(nombres, c.name)
+			}
+		}
+		for _, nm := range nombres {
+			if r := m1vKbps(filepath.Join(cine, nm+".m1v")); r > 0 {
+				k := int(r*factor + 0.5)
+				if k < 150 {
+					k = 150
+				}
+				objetivo[nm] = k
+			}
+		}
+		o.logf(tr("    la ROM pasa del máximo por %d KiB: se vuelven a convertir las cinemáticas largas con un %d%% menos de datos",
+			"    the ROM is %d KiB over the maximum: converting the long cinematics again with %d%% less data"),
+			(sobra+1023)/1024, int((1-factor)*100+0.5))
 	}
 	if err := copyFile(tmpRom, rom); err != nil {
 		return err
@@ -885,6 +935,50 @@ func liteAudio(o *Options, audioconv, work, fs string, files []liteFile, prog fu
 }
 
 // ---------- cinematicas ----------
+
+// cineKbps: kbps para ffmpeg; si hay un objetivo calculado para esta cinematica, ese; si no, los de siempre
+func cineKbps(objetivo map[string]int, name string, kbps int) int {
+	if k, ok := objetivo[name]; ok && k < kbps {
+		return k
+	}
+	return kbps
+}
+
+// m1vKbps: kbps reales de un .m1v (bytes * 8 / duracion). La duracion sale de contar las cabeceras de imagen
+// (00 00 01 00) a 30 fps, que es como se convierten todas (cineVF).
+func m1vKbps(p string) float64 {
+	d, err := os.ReadFile(p)
+	if err != nil || len(d) < 4 {
+		return 0
+	}
+	n := 0
+	for i := 0; i+3 < len(d); i++ {
+		if d[i] == 0 && d[i+1] == 0 && d[i+2] == 1 && d[i+3] == 0 {
+			n++
+			i += 3
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	seg := float64(n) / 30.0
+	return float64(len(d)) * 8 / 1000 / seg
+}
+
+// cineVideoBytes: bytes de video de las cinematicas que se pueden rehacer (todas menos el logo)
+func cineVideoBytes(dir string) int64 {
+	var t int64
+	m, _ := filepath.Glob(filepath.Join(dir, "*.m1v"))
+	for _, f := range m {
+		if strings.EqualFold(filepath.Base(f), "logo.m1v") {
+			continue
+		}
+		if st, err := os.Stat(f); err == nil {
+			t += st.Size()
+		}
+	}
+	return t
+}
 
 func liteCine(o *Options, tools map[string]string, src, dst, name string, kbps int) error {
 	tmpLog := filepath.Join(dst, "pase_"+name)
