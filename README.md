@@ -3,7 +3,7 @@
 Port gratuito de **Diablo** para **Nintendo 64**, por **Vanar** ([VanarTechlab](https://www.youtube.com/@VanarTechlab)).
 Basado en [DevilutionX](https://github.com/diasurgical/devilutionX) y hecho con [libdragon](https://github.com/DragonMinded/libdragon).
 
-**Versión actual: 1.0** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
+**Versión actual: 1.0b** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
 
 > **Esta es una versión modificada de DevilutionX.** Ver [MODIFICACIONES.md](MODIFICACIONES.md).
 > Proyecto no oficial hecho por un fan, sin relación con Blizzard Entertainment ni con Nintendo.
@@ -20,6 +20,7 @@ Hay dos versiones:
   flashcart y para cartuchos de reproducción de 64 MB. Guarda en el cartucho (FlashRAM o SRAM) o en el Controller Pak.
   Va algo recortada para caber (menos cinemáticas, armadura media siempre, muertes de monstruos más cortas).
 - **Belial 64 Clásica**: para **EverDrive 64 / ED64 Plus** con tarjeta SD; el juego completo se lee de la SD.
+  *Pendiente de probar en su última versión.*
 
 Necesitas una Nintendo 64 con **Expansion Pak** (obligatorio) y un PC con Windows para el instalador.
 El zip trae `Instalar Belial 64.exe`: eliges la versión, tu `DIABDAT.MPQ` y dónde dejar el resultado. La Lite crea
@@ -39,6 +40,16 @@ El zip trae `Instalar Belial 64.exe`: eliges la versión, tu `DIABDAT.MPQ` y dó
 - Wirt en el centro del pueblo y Farnham en un sitio nuevo.
 - Dos misiones nuevas traídas de **Hellspawn** (el port de Vanar para Nintendo DSi): la guarida del Carnicero y las Luces del Bosque.
 - Vibración con **Rumble Pak**.
+
+## Novedades de la 1.0b
+
+- **Más fluido** (medido en una consola real, en el piso 9): menús del pueblo de 5-6 a 18-20 fps, calabozo con el
+  inventario abierto de 7 a 13 fps y peleas grandes de 3-5 a 5-8 fps.
+- Gráficos de monstruos y del héroe en un formato nuevo (**B64V**): bloques de tamaño variable, una dirección de la
+  animación por bloque, y una caché que en las peleas aprovecha 216 KiB.
+- El mundo se congela mientras hay un menú abierto y el héroe está quieto.
+- Probada (Lite): partida completa hasta derrotar a Diablo y ver el final, sin cuelgues.
+- La Clásica está pendiente de probar en su última versión.
 
 ## Novedades de la 1.0
 
@@ -176,7 +187,9 @@ Las donaciones son voluntarias y no desbloquean nada: <https://vanar-techlab-sho
 ---
 
 *English:* Free, non-commercial port of Diablo (DevilutionX) to Nintendo 64 (Expansion Pak required).
-Bring your own `DIABDAT.MPQ`. v1.0 adds **Belial 64 Lite** (everything in a 64 MB ROM, no SD card, saves on the
+Bring your own `DIABDAT.MPQ`. v1.0b is smoother (town menus 5-6 → 18-20 fps, big fights 3-5 → 5-8 fps, measured
+on real hardware) and was tested with a full playthrough of the Lite version; the Classic version is not yet tested in
+its latest version. v1.0 added **Belial 64 Lite** (everything in a 64 MB ROM, no SD card, saves on the
 cartridge or the Controller Pak), local 2-player Multi Player, a boot screen, checkerboard transparent walls, faster
 menus and smoother fights. The Classic version still runs from the EverDrive 64 SD card. This is a modified version of DevilutionX; see `MODIFICACIONES.md`.
 Unofficial fan project, not affiliated with or endorsed by Blizzard Entertainment or Nintendo.
