@@ -475,7 +475,7 @@ func RunClassic(o *Options) error {
 	return nil
 }
 
-const leemeDest = "BELIAL 64 v1.0 (Clásica) - Diablo para Nintendo 64 (por Vanar)\r\n" +
+const leemeDest = "BELIAL 64 v1.0.1 (Clásica) - Diablo para Nintendo 64 (por Vanar)\r\n" +
 	"=============================================================\r\n\r\n" +
 	"1. Copia la carpeta \"devilutionx\" a la RAÍZ de la tarjeta SD del cartucho flash\r\n" +
 	"   (EverDrive 64 / ED64 Plus). Debe quedar como  SD:\\devilutionx\\\r\n" +
@@ -487,7 +487,7 @@ const leemeDest = "BELIAL 64 v1.0 (Clásica) - Diablo para Nintendo 64 (por Vana
 	"No está afiliado ni respaldado por Blizzard Entertainment ni por Nintendo.\r\n" +
 	"Diablo es una marca de Blizzard Entertainment. Nintendo 64 es una marca de Nintendo.\r\n"
 
-const readmeDest = "BELIAL 64 v1.0 (Classic) - Diablo for Nintendo 64 (by Vanar)\r\n" +
+const readmeDest = "BELIAL 64 v1.0.1 (Classic) - Diablo for Nintendo 64 (by Vanar)\r\n" +
 	"============================================================\r\n\r\n" +
 	"1. Copy the \"devilutionx\" folder to the ROOT of the flash cartridge SD card\r\n" +
 	"   (EverDrive 64 / ED64 Plus). It must end up as  SD:\\devilutionx\\\r\n" +

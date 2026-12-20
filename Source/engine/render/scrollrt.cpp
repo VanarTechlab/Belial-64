@@ -1992,6 +1992,10 @@ Displacement tileShift;
 int tileColumns;
 int tileRows;
 
+#ifdef __N64__
+// v1.0.1: la camara de dos jugadores se movio en este cuadro (ver DrawGame)
+bool N64Cam2Active = false;
+#endif
 void CalcFirstTilePosition(Point &position, Displacement &offset)
 {
 	// Adjust by player offset and tile grid alignment
@@ -2001,6 +2005,7 @@ void CalcFirstTilePosition(Point &position, Displacement &offset)
 	// MJ2: con dos jugadores la camara va entre los dos (casilla del medio + resto en pixeles)
 	Displacement n64CamOffset {};
 	const bool n64Cam2 = N64Local2PCamera(position, n64CamOffset);
+	N64Cam2Active = n64Cam2;
 	if (n64Cam2) {
 		offset += n64CamOffset;
 		offset.deltaX &= ~1;
@@ -2108,6 +2113,16 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	UpdateMissilesRendererData();
 
 	// Draw areas moving in and out of the screen
+#ifdef __N64__
+	// v1.0.1: con dos jugadores la camara se mueve con los dos (no con el andar del jugador 1). Antes solo se
+	// dibujaba la columna/fila de mas cuando andaba el jugador 1, y al moverse solo el jugador 2 se veia el
+	// borde del mundo sin dibujar casilla a casilla (comentario de un jugador). Ahora, con la camara de dos,
+	// siempre una columna y dos filas de mas.
+	if (N64Cam2Active) {
+		columns++;
+		rows += 2;
+	} else
+#endif
 	if (MyPlayer->isWalking()) {
 		switch (MyPlayer->_pdir) {
 		case Direction::NoDirection:
@@ -2778,9 +2793,14 @@ void DrawView(const Surface &out, Point startPosition)
 				*uiOut.at(x, y) = n64Black;
 		DrawInvBelt(uiOut);
 	}
-#endif
-
+	// v1.0.1: los avisos de durabilidad (armadura, arco...) caian encima del cinturon de la izquierda
+	// (comentario de un jugador; foto de Vanar con unos Andrajos 3/6). Con el inventario abierto ya se ve el
+	// equipo: no se dibujan; al cerrarlo vuelven.
+	if (!N64BeltLeft())
+		DrawDurIcon(uiOut);
+#else
 	DrawDurIcon(uiOut);
+#endif
 
 	DrawLevelButton(uiOut);
 

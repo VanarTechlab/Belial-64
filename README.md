@@ -3,7 +3,7 @@
 Port gratuito de **Diablo** para **Nintendo 64**, por **Vanar** ([VanarTechlab](https://www.youtube.com/@VanarTechlab)).
 Basado en [DevilutionX](https://github.com/diasurgical/devilutionX) y hecho con [libdragon](https://github.com/DragonMinded/libdragon).
 
-**Versión actual: 1.0** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
+**Versión actual: 1.0.1** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
 
 > **Esta es una versión modificada de DevilutionX.** Ver [MODIFICACIONES.md](MODIFICACIONES.md).
 > Proyecto no oficial hecho por un fan, sin relación con Blizzard Entertainment ni con Nintendo.
@@ -40,6 +40,17 @@ El zip trae `Instalar Belial 64.exe`: eliges la versión, tu `DIABDAT.MPQ` y dó
 - Wirt en el centro del pueblo y Farnham en un sitio nuevo.
 - Dos misiones nuevas traídas de **Hellspawn** (el port de Vanar para Nintendo DSi): la guarida del Carnicero y las Luces del Bosque.
 - Vibración con **Rumble Pak**.
+
+## Novedades de la 1.0.1 (arreglos)
+
+- **Teclado del nombre del héroe**: las letras ya no salen con manchas de colores (Lite). Los colores de las teclas
+  se buscaban en la paleta del momento y en la Lite salían gris claro; ahora fondo negro y bordes dorados.
+- **Guardar partida**: ya no se queda en "Saving..." al volver al pueblo desde las catacumbas y guardar enseguida.
+  Antes se pedían siempre 320 KiB y entraban en el bloque fijo con 2 KiB de margen (medido); ahora se cuenta lo que
+  ocupa la partida (76 KiB en el pueblo) y se pide eso.
+- **Multi Player**: al mover la cámara el jugador 2 ya no se ven los bordes del mundo sin dibujar.
+- El **aviso de durabilidad** baja ya no tapa el cinturón con el inventario abierto.
+- Gracias al jugador que encontró y explicó estos fallos en los comentarios de YouTube.
 
 ## Novedades de la 1.0
 
@@ -182,7 +193,8 @@ Las donaciones son voluntarias y no desbloquean nada: <https://vanar-techlab-sho
 ---
 
 *English:* Free, non-commercial port of Diablo (DevilutionX) to Nintendo 64 (Expansion Pak required).
-Bring your own `DIABDAT.MPQ`. v1.0 adds **Belial 64 Lite** (everything in a 64 MB ROM, no SD card, saves on the
+Bring your own `DIABDAT.MPQ`. v1.0.1 fixes the name keyboard colors (Lite), a possible freeze on "Saving...",
+undrawn world edges in Multi Player and the durability warning covering the belt. v1.0 adds **Belial 64 Lite** (everything in a 64 MB ROM, no SD card, saves on the
 cartridge or the Controller Pak), local 2-player Multi Player, a boot screen, checkerboard transparent walls, faster
 menus and smoother fights (town menus 5-6 → 18-20 fps, big fights 3-5 → 5-8 fps, measured on real hardware). The Lite
 version was tested with a full playthrough; the Classic version is not yet tested in its latest version. The Classic version still runs from the EverDrive 64 SD card. This is a modified version of DevilutionX; see `MODIFICACIONES.md`.

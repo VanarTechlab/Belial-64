@@ -1043,7 +1043,7 @@ func lowerTree(root string) error {
 	return nil
 }
 
-const leemeLite = "BELIAL 64 LITE v1.0 - Diablo para Nintendo 64 (por Vanar)\r\n" +
+const leemeLite = "BELIAL 64 LITE v1.0.1 - Diablo para Nintendo 64 (por Vanar)\r\n" +
 	"=========================================================\r\n\r\n" +
 	"belial64_lite.z64 es una ROM de 64 MB con todo el juego dentro: no necesita tarjeta SD.\r\n" +
 	"1. Cópiala a tu cartucho (EverDrive 64 / ED64 Plus, otro flashcart, o grábala en un cartucho\r\n" +
@@ -1057,7 +1057,7 @@ const leemeLite = "BELIAL 64 LITE v1.0 - Diablo para Nintendo 64 (por Vanar)\r\n
 	"No está afiliado ni respaldado por Blizzard Entertainment ni por Nintendo.\r\n" +
 	"Diablo es una marca de Blizzard Entertainment. Nintendo 64 es una marca de Nintendo.\r\n"
 
-const readmeLite = "BELIAL 64 LITE v1.0 - Diablo for Nintendo 64 (by Vanar)\r\n" +
+const readmeLite = "BELIAL 64 LITE v1.0.1 - Diablo for Nintendo 64 (by Vanar)\r\n" +
 	"=======================================================\r\n\r\n" +
 	"belial64_lite.z64 is a 64 MB ROM with the whole game inside: no SD card needed.\r\n" +
 	"1. Copy it to your cartridge (EverDrive 64 / ED64 Plus, another flashcart, or flash it to a\r\n" +

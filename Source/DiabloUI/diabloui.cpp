@@ -189,23 +189,6 @@ void HandleCtrTextInput(std::string_view textInput)
 #ifdef __N64__
 // f2v57: teclado en pantalla para escribir el nombre de un personaje nuevo (como el del DSi, pero con
 // el mando): cruceta para moverse, A escribe, B borra, START termina.
-uint8_t N64NearestColor(int r, int g, int b)
-{
-	int best = 0;
-	int bestD = 1 << 30;
-	for (int i = 1; i < 256; i++) {
-		const int dr = system_palette[i].r - r;
-		const int dg = system_palette[i].g - g;
-		const int db = system_palette[i].b - b;
-		const int d = dr * dr + dg * dg + db * db;
-		if (d < bestD) {
-			bestD = d;
-			best = i;
-		}
-	}
-	return static_cast<uint8_t>(best);
-}
-
 void N64Frame(const Surface &out, int x, int y, int w, int h, uint8_t c)
 {
 	DrawHorizontalLine(out, { x, y }, w, c);
@@ -228,9 +211,14 @@ void N64VirtualKeyboard(std::string_view hint, char *buf, int maxlen)
 	bool shift = len == 0;
 	int row = 1;
 	int col = 0;
-	const uint8_t cKey = N64NearestColor(44, 34, 26);
-	const uint8_t cSel = N64NearestColor(170, 120, 40);
-	const uint8_t cEdge = N64NearestColor(130, 100, 60);
+	// v1.0.1: antes los colores de las teclas se buscaban en la paleta al abrir el teclado (N64NearestColor).
+	// En la Lite esa paleta no tiene marrones oscuros: el fondo de las teclas salia gris claro y la letra
+	// dorada de 24 encima, al reducir la imagen a la tele, se veia como manchas de colores (MEDIDO con la ROM
+	// de diagnostico: paleta y tablas de color bien; la misma letra sobre negro se ve perfecta, indices
+	// 183-191). Ahora: teclas con fondo negro y bordes con los dorados de la propia letra.
+	const uint8_t cKey = 0;
+	const uint8_t cSel = 191;
+	const uint8_t cEdge = 186;
 	bool done = false;
 	while (!done) {
 		const Surface out(DiabloUiSurface());
@@ -248,14 +236,18 @@ void N64VirtualKeyboard(std::string_view hint, char *buf, int maxlen)
 				const int h = r < 4 ? 50 : 46;
 				const bool sel = r == row && c == col;
 				const bool on = r == 4 && c == 0 && shift;
-				FillRect(out, x, y, w, h, sel ? cSel : cKey);
-				N64Frame(out, x, y, w, h, on ? cSel : cEdge);
+				FillRect(out, x, y, w, h, cKey);
+				N64Frame(out, x, y, w, h, (sel || on) ? cSel : cEdge);
+				if (sel) {
+					N64Frame(out, x + 1, y + 1, w - 2, h - 2, cSel);
+					N64Frame(out, x + 2, y + 2, w - 4, h - 4, cSel);
+				}
 				char one[2] = { Rows[r < 4 ? r : 0][c], '\0' };
 				if (r < 4 && !shift && one[0] >= 'A' && one[0] <= 'Z')
 					one[0] = static_cast<char>(one[0] + 32);
 				const std::string_view label = r < 4 ? std::string_view(one) : std::string_view(Specials[c]);
 				DrawString(out, label, Rectangle { { x, y }, { w, h } },
-				    { .flags = UiFlags::FontSize24 | (sel ? UiFlags::ColorWhite : (on ? UiFlags::ColorWhitegold : UiFlags::ColorUiGold)) | UiFlags::AlignCenter | UiFlags::VerticalCenter });
+				    { .flags = UiFlags::FontSize24 | UiFlags::ColorUiGold | UiFlags::AlignCenter | UiFlags::VerticalCenter }); // v1.0.1: siempre dorado (el blanco salia de colores en la Lite)
 			}
 		}
 		RenderPresent();

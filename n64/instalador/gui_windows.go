@@ -400,7 +400,7 @@ const legalEn = "Belial 64 is FREE and FREELY DISTRIBUTED (if you paid for it, y
 	"Based on DevilutionX (Sustainable Use License, non-commercial use); uses libdragon, FFmpeg and the DevilutionX MPQ tools (see the LICENCIAS folder)."
 
 func applyTexts() {
-	setText(gWin, tr("Belial 64 v1.0 - Instalador", "Belial 64 v1.0 - Installer"))
+	setText(gWin, tr("Belial 64 v1.0.1 - Instalador", "Belial 64 v1.0.1 - Installer"))
 	setText(gLangBtn, tr("English", "Español"))
 	setText(gT1, tr("1.  ¿Qué versión quieres instalar?", "1.  Which version do you want to install?"))
 	setText(gLite, tr("Belial 64 Lite  (ROM de 64 MB, sin SD)", "Belial 64 Lite  (64 MB ROM, no SD)"))
@@ -429,8 +429,8 @@ func applyTexts() {
 }
 
 func welcome() {
-	logAdd(tr("Bienvenido a Belial 64 v1.0 (Diablo para Nintendo 64), por Vanar.",
-		"Welcome to Belial 64 v1.0 (Diablo for Nintendo 64), by Vanar."))
+	logAdd(tr("Bienvenido a Belial 64 v1.0.1 (Diablo para Nintendo 64), por Vanar.",
+		"Welcome to Belial 64 v1.0.1 (Diablo for Nintendo 64), by Vanar."))
 	logAdd(tr("1) Elige la versión.  2) Busca tu DIABDAT.MPQ.  3) Elige la SD o una carpeta.  4) Pulsa INSTALAR.",
 		"1) Pick the version.  2) Find your DIABDAT.MPQ.  3) Pick the SD or a folder.  4) Press INSTALL."))
 	if gIsLite {
@@ -715,7 +715,7 @@ func main() {
 	style := uintptr(wsCaption | wsSysMenu | wsMinimizeBox)
 	r := rect{0, 0, wClient, hClient}
 	call(pAdjustWindowRect, uintptr(unsafe.Pointer(&r)), style, 0)
-	w := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Belial 64 v1.0"))),
+	w := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Belial 64 v1.0.1"))),
 		style, uintptr(0x80000000), uintptr(0x80000000), uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0, 0, hInst, 0)
 	call(pShowWindow, w, 1)
 	call(pUpdateWindow, w)

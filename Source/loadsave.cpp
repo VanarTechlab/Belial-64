@@ -216,6 +216,19 @@ class SaveHelper {
 	size_t m_capacity_;
 
 public:
+#ifdef __N64__
+	// v1.0.1: modo "solo contar" (sin bufer ni archivo) para saber cuanto ocupa la partida antes de pedir memoria
+	bool m_countOnly_ = false;
+	struct CountOnly { };
+	SaveHelper(SaveWriter &mpqWriter, const char *szFileName, CountOnly)
+	    : m_mpqWriter(mpqWriter)
+	    , m_szFileName_(szFileName)
+	    , m_capacity_(SIZE_MAX)
+	{
+		m_countOnly_ = true;
+	}
+	[[nodiscard]] size_t Used() const { return m_cur_; }
+#endif
 	SaveHelper(SaveWriter &mpqWriter, const char *szFileName, size_t bufferLen)
 	    : m_mpqWriter(mpqWriter)
 	    , m_szFileName_(szFileName)
@@ -230,6 +243,10 @@ public:
 
 	bool IsValid(size_t len = 1)
 	{
+#ifdef __N64__
+		if (m_countOnly_)
+			return true;
+#endif
 		return m_buffer_ != nullptr
 		    && m_capacity_ >= (m_cur_ + len);
 	}
@@ -242,6 +259,13 @@ public:
 
 	void Skip(size_t len)
 	{
+#ifdef __N64__
+		if (m_countOnly_ || !IsValid(len)) { // v1.0.1: contar, o no salirse del bufer
+			if (m_countOnly_)
+				m_cur_ += len;
+			return;
+		}
+#endif
 		std::memset(&m_buffer_[m_cur_], 0, len);
 		m_cur_ += len;
 	}
@@ -251,6 +275,12 @@ public:
 		if (!IsValid(len))
 			return;
 
+#ifdef __N64__
+		if (m_countOnly_) {
+			m_cur_ += len;
+			return;
+		}
+#endif
 		const auto *src = static_cast<const std::byte *>(bytes);
 		for (size_t i = 0; i < len; ++i) {
 			m_buffer_[m_cur_ + i] = src[i];
@@ -274,6 +304,10 @@ public:
 
 	~SaveHelper()
 	{
+#ifdef __N64__
+		if (m_countOnly_)
+			return;
+#endif
 		const auto encodedLen = codec_get_encoded_len(m_cur_);
 		const char *const password = pfile_get_password();
 		codec_encode(m_buffer_.get(), m_cur_, encodedLen, password);
@@ -2892,9 +2926,32 @@ void SaveStash(SaveWriter &stashWriter)
 	file.WriteLE<uint32_t>(static_cast<uint32_t>(Stash.GetPage()));
 }
 
+static void SaveGameDataBody(SaveHelper &file);
 void SaveGameData(SaveWriter &saveWriter)
 {
+#ifdef __N64__
+	// v1.0.1: antes se pedian siempre 320 KiB. En el pueblo la partida ocupa ~76 KiB y en las mazmorras ~245 KiB
+	// (MEDIDO); con la copia del suelo (126 KiB) ya prestada, los 320 KiB entraban en el bloque fijo de 448 KiB con
+	// 2 KiB de margen (MEDIDO) y, si no entraban, el juego se quedaba en "Saving..." (comentario de un jugador).
+	// Ahora se cuenta primero lo que ocupa (sin escribir nada) y se pide eso mas un margen.
+	size_t need;
+	{
+		SaveHelper count(saveWriter, "game", SaveHelper::CountOnly {});
+		SaveGameDataBody(count);
+		need = count.Used();
+	}
+	N64_PASO("guardar: la partida ocupa %u bytes", static_cast<unsigned>(need));
+	SaveHelper file(saveWriter, "game", need + 4096);
+#else
 	SaveHelper file(saveWriter, "game", 320 * 1024);
+#endif
+	SaveGameDataBody(file);
+	SaveAdditionalMissiles(saveWriter);
+	SaveLevelSeeds(saveWriter);
+}
+
+static void SaveGameDataBody(SaveHelper &file)
+{
 
 	if (gbIsSpawn && !gbIsHellfire)
 		file.WriteLE<uint32_t>(LoadLE32("SHAR"));
@@ -3054,9 +3111,6 @@ void SaveGameData(SaveWriter &saveWriter)
 
 	file.WriteLE<uint8_t>(AutomapActive ? 1 : 0);
 	file.WriteBE<int32_t>(AutoMapScale);
-
-	SaveAdditionalMissiles(saveWriter);
-	SaveLevelSeeds(saveWriter);
 }
 
 extern "C" void n64_rumble_stop(void);

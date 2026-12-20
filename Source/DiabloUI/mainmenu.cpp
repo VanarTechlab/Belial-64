@@ -89,7 +89,7 @@ void MainmenuLoad(const char *name)
 		// el texto en espanol va aqui para no rehacer es.gmo del disco de datos
 		const SDL_Rect rectAuthor = { (Sint16)(uiPosition.x), (Sint16)(uiPosition.y + 152), 640, 30 };
 		// v1.0 (Vanar): version de lanzamiento
-		const char *author = GetLanguageCode().substr(0, 2) == "es" ? "Belial 64 v1.0 - Port N64 por Vanar" : "Belial 64 v1.0 - N64 Port By Vanar";
+		const char *author = GetLanguageCode().substr(0, 2) == "es" ? "Belial 64 v1.0.1 - Port N64 por Vanar" : "Belial 64 v1.0.1 - N64 Port By Vanar";
 		vecMainMenuDialog.push_back(std::make_unique<UiArtText>(author, rectAuthor, UiFlags::FontSize24 | UiFlags::ColorUiSilver | UiFlags::AlignCenter));
 	}
 #endif
