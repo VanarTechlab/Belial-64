@@ -140,6 +140,9 @@ void DrawLevelButton(const Surface &out);
 void CheckChrBtns();
 void ReleaseChrBtns(bool addAllStatPoints);
 void DrawDurIcon(const Surface &out);
+#ifdef __N64__
+void N64DrawDurIconsAboveHud(const Surface &out, int xRight, int yBottom);
+#endif
 void RedBack(const Surface &out);
 void DrawDeathText(const Surface &out);
 void DrawSpellBook(const Surface &out);

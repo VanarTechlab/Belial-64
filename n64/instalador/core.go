@@ -21,6 +21,7 @@ type Options struct {
 	Dest        string // carpeta de destino (raiz de la SD o cualquier carpeta)
 	Cinematicas bool   // v1.0: siempre true (la casilla se quito)
 	Lite        bool   // v1.0: true = Belial 64 Lite (ROM de 64 MB); false = Clasica (SD)
+	SRAM        bool   // v1.0.2: cabecera de la ROM Lite con SRAM de 32 KiB en vez de FlashRAM (el juego detecta lo que hay)
 	Work        string // carpeta de trabajo de la Lite ("" = la temporal del sistema)
 	KeepWork    bool   // pruebas: no borrar la carpeta de trabajo
 	Log         func(string)
@@ -475,7 +476,7 @@ func RunClassic(o *Options) error {
 	return nil
 }
 
-const leemeDest = "BELIAL 64 v1.0.1 (Clásica) - Diablo para Nintendo 64 (por Vanar)\r\n" +
+const leemeDest = "BELIAL 64 v1.0.2 (Clásica) - Diablo para Nintendo 64 (por Vanar)\r\n" +
 	"=============================================================\r\n\r\n" +
 	"1. Copia la carpeta \"devilutionx\" a la RAÍZ de la tarjeta SD del cartucho flash\r\n" +
 	"   (EverDrive 64 / ED64 Plus). Debe quedar como  SD:\\devilutionx\\\r\n" +
@@ -487,7 +488,7 @@ const leemeDest = "BELIAL 64 v1.0.1 (Clásica) - Diablo para Nintendo 64 (por Va
 	"No está afiliado ni respaldado por Blizzard Entertainment ni por Nintendo.\r\n" +
 	"Diablo es una marca de Blizzard Entertainment. Nintendo 64 es una marca de Nintendo.\r\n"
 
-const readmeDest = "BELIAL 64 v1.0.1 (Classic) - Diablo for Nintendo 64 (by Vanar)\r\n" +
+const readmeDest = "BELIAL 64 v1.0.2 (Classic) - Diablo for Nintendo 64 (by Vanar)\r\n" +
 	"============================================================\r\n\r\n" +
 	"1. Copy the \"devilutionx\" folder to the ROOT of the flash cartridge SD card\r\n" +
 	"   (EverDrive 64 / ED64 Plus). It must end up as  SD:\\devilutionx\\\r\n" +

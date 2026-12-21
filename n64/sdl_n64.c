@@ -4245,9 +4245,9 @@ int n64_main(int argc, char **argv, int (*fn)(int, char **))
     }
 #endif
 #if N64_LITE
-    n64_log("Belial 64 v1.0.1 (Lite, DevilutionX) - N64 Port By Vanar");
+    n64_log("Belial 64 v1.0.2 (Lite, DevilutionX) - N64 Port By Vanar");
 #else
-    n64_log("Belial 64 v1.0.1 (Clasica, SD, DevilutionX) - N64 Port By Vanar");
+    n64_log("Belial 64 v1.0.2 (Clasica, SD, DevilutionX) - N64 Port By Vanar");
 #endif
     n64_log("RAM: %d KiB, Expansion Pak: %s", get_memory_size() / 1024, is_memory_expanded() ? "SI" : "NO");
     log_screen("Belial 64 - arrancando...");

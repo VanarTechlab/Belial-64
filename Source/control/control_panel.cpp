@@ -163,7 +163,7 @@ int CapStatPointsToAdd(int remainingStatPoints, const Player &player, CharacterA
 	return std::min(remainingStatPoints, pointsToReachCap);
 }
 
-int DrawDurIcon4Item(const Surface &out, Item &pItem, int x, int c)
+int DrawDurIcon4Item(const Surface &out, Item &pItem, int x, int c, int yBottom)
 {
 	const int durabilityThresholdGold = 5;
 	const int durabilityThresholdRed = 2;
@@ -205,7 +205,7 @@ int DrawDurIcon4Item(const Surface &out, Item &pItem, int x, int c)
 	}
 
 	// Draw icon
-	const int y = -17 + GetMainPanel().position.y;
+	const int y = yBottom;
 	if (partition > 0) {
 		const Surface stenciledBuffer = out.subregionY(y - partition, partition);
 		ClxDraw(stenciledBuffer, { x, partition }, (*pDurIcons)[c + 8]); // Gold icon
@@ -787,11 +787,26 @@ void DrawDurIcon(const Surface &out)
 	}
 
 	Player &myPlayer = *MyPlayer;
-	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HEAD], x, 3);
-	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_CHEST], x, 2);
-	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HAND_LEFT], x, 0);
-	DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HAND_RIGHT], x, 0);
+	const int y = -17 + GetMainPanel().position.y;
+	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HEAD], x, 3, y);
+	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_CHEST], x, 2, y);
+	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HAND_LEFT], x, 0, y);
+	DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HAND_RIGHT], x, 0, y);
 }
+
+#ifdef __N64__
+// v1.0.2: avisos de durabilidad (casco, armadura, arma, escudo, arco, baston...) justo encima del HUD clasico,
+// alineados a su borde derecho. Solo salen con poca durabilidad (como siempre) y solo si el HUD se ve.
+void N64DrawDurIconsAboveHud(const Surface &out, int xRight, int yBottom)
+{
+	Player &myPlayer = *MyPlayer;
+	int x = xRight - 32;
+	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HEAD], x, 3, yBottom);
+	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_CHEST], x, 2, yBottom);
+	x = DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HAND_LEFT], x, 0, yBottom);
+	DrawDurIcon4Item(out, myPlayer.InvBody[INVLOC_HAND_RIGHT], x, 0, yBottom);
+}
+#endif
 
 void RedBack(const Surface &out)
 {

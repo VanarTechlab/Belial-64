@@ -2793,11 +2793,15 @@ void DrawView(const Surface &out, Point startPosition)
 				*uiOut.at(x, y) = n64Black;
 		DrawInvBelt(uiOut);
 	}
-	// v1.0.1: los avisos de durabilidad (armadura, arco...) caian encima del cinturon de la izquierda
-	// (comentario de un jugador; foto de Vanar con unos Andrajos 3/6). Con el inventario abierto ya se ve el
-	// equipo: no se dibujan; al cerrarlo vuelven.
-	if (!N64BeltLeft())
-		DrawDurIcon(uiOut);
+	// v1.0.2: los avisos de durabilidad solo se ven encima del HUD clasico y desaparecen con el
+	// (libro de hechizos, inventario, menu de START, tiendas, HUD de dos jugadores...). Antes salian
+	// abajo en los menus y tapaban el cinturon (v1.0.1).
+	{
+		const bool n64HudShown = N64OccPixels != nullptr && !(N64UiMode && !N64UiStoreOnly())
+		    && !(N64UiStoreOnly() && leveltype == DTYPE_TOWN) && !gmenu_is_active() && !N64Hud2P() && !N64BeltLeft();
+		if (n64HudShown)
+			N64DrawDurIconsAboveHud(out, N64OccX1 - 2, N64OccY0 - 6);
+	}
 #else
 	DrawDurIcon(uiOut);
 #endif

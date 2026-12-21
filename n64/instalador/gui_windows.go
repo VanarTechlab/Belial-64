@@ -124,6 +124,7 @@ const (
 	idLite    = 105
 	idClasica = 106
 	idLang    = 107
+	idSram    = 108
 
 	bsAutoRadio = 0x9
 	wsGroup     = 0x00020000
@@ -136,7 +137,7 @@ const (
 	cardX   = 20
 	cardW   = 600
 	cardY1  = 232
-	cardH1  = 140
+	cardH1  = 164 // v1.0.2: +24 para la casilla de SRAM
 	cardY2  = cardY1 + cardH1 + 8
 	cardH2  = 104
 	headerH = 200
@@ -232,27 +233,27 @@ func u16multi(parts ...string) *uint16 {
 func rgb(r, g, b uint32) uintptr { return uintptr(r | g<<8 | b<<16) }
 
 var (
-	hInst                                    uintptr
-	gWin, gMpq, gDest, gInst, gProg          uintptr
-	gLog, gMpqBtn, gDestBtn, gLegal          uintptr
-	gLite, gClasica, gLiteTxt, gClasicaTxt   uintptr
-	gLangBtn, gT1, gT2, gT3, gTLegal         uintptr
-	gFondoEs, gFondoEn                       uintptr
+	hInst                                        uintptr
+	gWin, gMpq, gDest, gInst, gProg              uintptr
+	gLog, gMpqBtn, gDestBtn, gLegal              uintptr
+	gLite, gClasica, gLiteTxt, gClasicaTxt       uintptr
+	gSram                                        uintptr // v1.0.2: casilla de guardado SRAM (Lite)
+	gLangBtn, gT1, gT2, gT3, gTLegal             uintptr
+	gFondoEs, gFondoEn                           uintptr
 	gNegro, gEditBr, gLegalBr, gCardOn, gCardOff uintptr
-	gPenOn, gPenOff                          uintptr
-	gFont, gFontB, gFontS                    uintptr
-	gBase                                    string
-	gWorking                                 bool
-	gMu                                      sync.Mutex
-	gQueue                                   []string
-	gProgVal                                 int
-	gErr                                     error
-	gDestFinal                               string
-	gIsLite                                  = true
-	gLiteDone                                bool
-	wndProcCB                                = syscall.NewCallback(wndProc)
+	gPenOn, gPenOff                              uintptr
+	gFont, gFontB, gFontS                        uintptr
+	gBase                                        string
+	gWorking                                     bool
+	gMu                                          sync.Mutex
+	gQueue                                       []string
+	gProgVal                                     int
+	gErr                                         error
+	gDestFinal                                   string
+	gIsLite                                      = true
+	gLiteDone                                    bool
+	wndProcCB                                    = syscall.NewCallback(wndProc)
 )
-
 
 func setText(h uintptr, s string) { call(pSetWindowTextW, h, uintptr(unsafe.Pointer(u16(s)))) }
 
@@ -360,7 +361,7 @@ func lock(on bool) {
 	if on {
 		en = 0
 	}
-	for _, c := range []uintptr{gMpq, gMpqBtn, gDest, gDestBtn, gInst, gLite, gClasica, gLangBtn} {
+	for _, c := range []uintptr{gMpq, gMpqBtn, gDest, gDestBtn, gInst, gLite, gClasica, gLangBtn, gSram} {
 		call(pEnableWindow, c, en)
 	}
 }
@@ -400,11 +401,13 @@ const legalEn = "Belial 64 is FREE and FREELY DISTRIBUTED (if you paid for it, y
 	"Based on DevilutionX (Sustainable Use License, non-commercial use); uses libdragon, FFmpeg and the DevilutionX MPQ tools (see the LICENCIAS folder)."
 
 func applyTexts() {
-	setText(gWin, tr("Belial 64 v1.0.1 - Instalador", "Belial 64 v1.0.1 - Installer"))
+	setText(gWin, tr("Belial 64 v1.0.2 - Instalador", "Belial 64 v1.0.2 - Installer"))
 	setText(gLangBtn, tr("English", "Español"))
 	setText(gT1, tr("1.  ¿Qué versión quieres instalar?", "1.  Which version do you want to install?"))
 	setText(gLite, tr("Belial 64 Lite  (ROM de 64 MB, sin SD)", "Belial 64 Lite  (64 MB ROM, no SD)"))
 	setText(gLiteTxt, tr(liteTxtEs, liteTxtEn))
+	setText(gSram, tr("Guardado del cartucho en SRAM (32 KiB) en vez de FlashRAM (solo si tu cartucho no tiene FlashRAM)",
+		"Cartridge save in SRAM (32 KiB) instead of FlashRAM (only if your cartridge has no FlashRAM)"))
 	setText(gClasica, tr("Belial 64 Clásica  (SD)", "Belial 64 Classic  (SD)"))
 	setText(gClasicaTxt, tr(clasicaTxtEs, clasicaTxtEn))
 	setText(gT2, tr("2.  Tu DIABDAT.MPQ (de tu copia original de Diablo, por ejemplo la de GOG)",
@@ -429,8 +432,8 @@ func applyTexts() {
 }
 
 func welcome() {
-	logAdd(tr("Bienvenido a Belial 64 v1.0.1 (Diablo para Nintendo 64), por Vanar.",
-		"Welcome to Belial 64 v1.0.1 (Diablo for Nintendo 64), by Vanar."))
+	logAdd(tr("Bienvenido a Belial 64 v1.0.2 (Diablo para Nintendo 64), por Vanar.",
+		"Welcome to Belial 64 v1.0.2 (Diablo for Nintendo 64), by Vanar."))
 	logAdd(tr("1) Elige la versión.  2) Busca tu DIABDAT.MPQ.  3) Elige la SD o una carpeta.  4) Pulsa INSTALAR.",
 		"1) Pick the version.  2) Find your DIABDAT.MPQ.  3) Pick the SD or a folder.  4) Press INSTALL."))
 	if gIsLite {
@@ -480,6 +483,7 @@ func install() {
 	gDestFinal = dest
 	lock(true)
 	o := &Options{Base: gBase, MPQ: mpq, Dest: dest, Cinematicas: true, Lite: gIsLite,
+		SRAM: call(pSendMessageW, gSram, bmGetCheck, 0, 0) == 1,
 		Log: func(s string) {
 			gMu.Lock()
 			gQueue = append(gQueue, s)
@@ -524,7 +528,8 @@ func wndProc(hw, msg, wp, lp uintptr) uintptr {
 		gLangBtn = create("BUTTON", "English", wsTabStop, 522, 8, 108, 26, idLang, gFont)
 		gT1 = title("", 206)
 		gLite = create("BUTTON", "", bsAutoRadio|wsGroup|wsTabStop, cardX+12, cardY1+6, 560, 22, idLite, gFontB)
-		gLiteTxt = create("STATIC", "", 0, cardX+34, cardY1+30, cardW-46, cardH1-34, 0, gFontS)
+		gLiteTxt = create("STATIC", "", 0, cardX+34, cardY1+30, cardW-46, cardH1-34-24, 0, gFontS)
+		gSram = create("BUTTON", "", bsAutoCheck|wsTabStop, cardX+34, cardY1+cardH1-26, cardW-46, 20, idSram, gFontS)
 		gClasica = create("BUTTON", "", bsAutoRadio, cardX+12, cardY2+6, 560, 22, idClasica, gFontB)
 		gClasicaTxt = create("STATIC", "", 0, cardX+34, cardY2+30, cardW-46, cardH2-34, 0, gFontS)
 		y := cardY2 + cardH2 + 10
@@ -577,12 +582,12 @@ func wndProc(hw, msg, wp, lp uintptr) uintptr {
 			call(pSetBkColor, wp, rgb(24, 18, 16))
 			return gEditBr
 		}
-		if c == gLite || c == gLiteTxt || c == gClasica || c == gClasicaTxt {
-			on := (c == gLite || c == gLiteTxt) == gIsLite
+		if c == gLite || c == gLiteTxt || c == gSram || c == gClasica || c == gClasicaTxt {
+			on := (c == gLite || c == gLiteTxt || c == gSram) == gIsLite
 			if on {
 				call(pSetTextColor, wp, rgb(235, 205, 150))
 				call(pSetBkColor, wp, rgb(40, 26, 20))
-				if c == gLiteTxt || c == gClasicaTxt {
+				if c == gLiteTxt || c == gSram || c == gClasicaTxt {
 					call(pSetTextColor, wp, rgb(230, 220, 200))
 				}
 				return gCardOn
@@ -715,7 +720,7 @@ func main() {
 	style := uintptr(wsCaption | wsSysMenu | wsMinimizeBox)
 	r := rect{0, 0, wClient, hClient}
 	call(pAdjustWindowRect, uintptr(unsafe.Pointer(&r)), style, 0)
-	w := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Belial 64 v1.0.1"))),
+	w := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Belial 64 v1.0.2"))),
 		style, uintptr(0x80000000), uintptr(0x80000000), uintptr(r.right-r.left), uintptr(r.bottom-r.top), 0, 0, hInst, 0)
 	call(pShowWindow, w, 1)
 	call(pUpdateWindow, w)
