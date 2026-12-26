@@ -51,6 +51,10 @@
 #include "utils/log.hpp"
 #include "utils/str_cat.hpp"
 
+#ifdef __N64__
+extern "C" int n64_mpk_mode(void);
+#endif
+
 namespace devilution {
 
 Object Objects[MAXOBJECTS];
@@ -2219,7 +2223,13 @@ void OperatePedestal(Player &player, Object &pedestal, bool sendmsg)
 
 	if (sendmsg) {
 		NetSendCmdLoc(MyPlayerId, false, CMD_OPERATEOBJ, pedestal.position);
+#ifdef __N64__
+		// v1.0.3: en la Lite (cartucho / Controller Pak) el piso se genera de nuevo al volver: se apuntan las
+		// piedras puestas para rehacer el pedestal y no perder la siguiente piedra (ver N64ResyncQuestObjects)
+		if (gbIsMultiplayer || n64_mpk_mode()) {
+#else
 		if (gbIsMultiplayer) {
+#endif
 			// Store added stones to pedestal in qvar2, because we get only one CMD_OPERATEOBJ from DeltaLoadLevel even if we add multiple stones
 			Quests[Q_BLOOD]._qvar2++;
 			NetSendCmdQuest(true, Quests[Q_BLOOD]);
@@ -4767,6 +4777,56 @@ void SyncBreakObj(const Player &player, Object &object)
 // Lite (Memory Pak / cartucho): los pisos visitados se generan de nuevo al entrar, asi que los libros de mision que
 // abren paredes vuelven a estar cerrados. Con el Libro Mitico (Camara de los Huesos, piso 6) el jugador quedaba
 // encerrado junto a la escalera al volver de la camara. Se vuelve a abrir todo segun lo que dice cada mision.
+namespace {
+// v1.0.3: Valor de Arkaine (Piedras de Sangre). Al volver al piso el pedestal estaba vacio otra vez y la piedra que
+// tocaba recoger (la primera sale al leer el libro, las otras al poner la anterior) ya no existia: mision imposible.
+// Se rehace el pedestal con las piedras puestas (_qvar2) y, si nadie lleva la piedra que toca, se vuelve a dejar
+// en su sitio. Con las tres puestas y la armadura sin recoger, se vuelve a dejar la Armadura de Valor.
+bool N64SomeoneHas(_item_indexes id) // en un jugador, en el alijo o en el suelo del piso
+{
+	for (const Player &player : Players) {
+		if (!player.plractive)
+			continue;
+		if (HasInventoryOrBeltItemWithId(player, id) || (!player.HoldItem.isEmpty() && player.HoldItem.IDidx == id))
+			return true;
+	}
+	for (const Item &item : Stash.stashList) {
+		if (item.IDidx == id)
+			return true;
+	}
+	for (int i = 0; i < ActiveItemCount; i++) { // en el suelo (p. ej. al cargar una partida guardada en este piso)
+		if (Items[ActiveItems[i]].IDidx == id)
+			return true;
+	}
+	return false;
+}
+
+void N64ResyncBloodPedestal(Object &pedestal)
+{
+	const int placed = std::min<int>(Quests[Q_BLOOD]._qvar2, 3);
+	if (static_cast<int>(pedestal._oVar6) < placed) {
+		pedestal._oAnimFrame += placed - pedestal._oVar6;
+		pedestal._oVar6 = placed;
+		SyncPedestal(pedestal);
+		if (placed >= 3)
+			pedestal.selectionRegion = SelectionRegion::None;
+	}
+	if (Quests[Q_BLOOD]._qvar1 == 0)
+		return; // libro sin leer: la primera piedra sale al leerlo
+	const Point base = SetPiece.position.megaToWorld();
+	if (pedestal._oVar6 >= 3) {
+		if (!N64SomeoneHas(IDI_ARMOFVAL))
+			SpawnUnique(UITEM_ARMOFVAL, base + Displacement { 9, 3 }, std::nullopt, false, true);
+		return;
+	}
+	if (N64SomeoneHas(IDI_BLDSTONE))
+		return;
+	static constexpr Displacement StonePos[3] = { { 9, 17 }, { 3, 10 }, { 15, 10 } };
+	SpawnQuestItem(IDI_BLDSTONE, base + StonePos[pedestal._oVar6], 0, SelectionRegion::Bottom, false);
+	LogInfo("N64: Valor de Arkaine: piedras puestas {}, se vuelve a dejar la piedra {}", pedestal._oVar6, pedestal._oVar6 + 1);
+}
+} // namespace
+
 void N64ResyncQuestObjects()
 {
 	for (int i = 0; i < ActiveObjectCount; i++) {
@@ -4788,6 +4848,8 @@ void N64ResyncQuestObjects()
 				object._oVar6 = 3;
 				SyncPedestal(object);
 				object.selectionRegion = SelectionRegion::None;
+			} else if (Quests[Q_BLOOD]._qactive == QUEST_ACTIVE && !gbIsMultiplayer) {
+				N64ResyncBloodPedestal(object);
 			}
 			continue;
 		default:

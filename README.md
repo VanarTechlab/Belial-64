@@ -3,7 +3,7 @@
 Port gratuito de **Diablo** para **Nintendo 64**, por **Vanar** ([VanarTechlab](https://www.youtube.com/@VanarTechlab)).
 Basado en [DevilutionX](https://github.com/diasurgical/devilutionX) y hecho con [libdragon](https://github.com/DragonMinded/libdragon).
 
-**Versión actual: 1.0.2** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
+**Versión actual: 1.0.3** · [Descargar](https://github.com/VanarTechlab/Belial-64/releases)
 
 > **Esta es una versión modificada de DevilutionX.** Ver [MODIFICACIONES.md](MODIFICACIONES.md).
 > Proyecto no oficial hecho por un fan, sin relación con Blizzard Entertainment ni con Nintendo.
@@ -40,6 +40,15 @@ El zip trae `Instalar Belial 64.exe`: eliges la versión, tu `DIABDAT.MPQ` y dó
 - Wirt en el centro del pueblo y Farnham en un sitio nuevo.
 - Dos misiones nuevas traídas de **Hellspawn** (el port de Vanar para Nintendo DSi): la guarida del Carnicero y las Luces del Bosque.
 - Vibración con **Rumble Pak**.
+
+## Novedades de la 1.0.3 (arreglos)
+
+- **Valor de Arkaine** (Piedras de Sangre, Lite): al volver al piso después de poner una o dos piedras, el pedestal
+  salía vacío y la piedra siguiente ya no existía, así que la misión no se podía terminar. Ahora el juego apunta las
+  piedras puestas, rehace el pedestal y vuelve a dejar la piedra que toca si nadie la lleva. Las partidas ya
+  afectadas recuperan la primera piedra.
+- **Guarida de Lazarus**: si vuelves a entrar después de matarlo, el portal rojo de salida vuelve a estar (antes
+  quedabas encerrado).
 
 ## Novedades de la 1.0.2
 
@@ -202,7 +211,8 @@ Las donaciones son voluntarias y no desbloquean nada: <https://vanar-techlab-sho
 ---
 
 *English:* Free, non-commercial port of Diablo (DevilutionX) to Nintendo 64 (Expansion Pak required).
-Bring your own `DIABDAT.MPQ`. v1.0.2 shows the durability warnings only above the classic HUD (hidden with it in
+Bring your own `DIABDAT.MPQ`. v1.0.3 fixes the Arkaine's Valor quest in the Lite (blood stones lost after
+leaving the level) and the missing red portal when re-entering Lazarus' lair. v1.0.2 shows the durability warnings only above the classic HUD (hidden with it in
 menus) and adds an SRAM option to the Lite installer. v1.0.1 fixes the name keyboard colors (Lite), a possible freeze on "Saving...",
 undrawn world edges in Multi Player and the durability warning covering the belt. v1.0 adds **Belial 64 Lite** (everything in a 64 MB ROM, no SD card, saves on the
 cartridge or the Controller Pak), local 2-player Multi Player, a boot screen, checkerboard transparent walls, faster

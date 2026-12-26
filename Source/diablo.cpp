@@ -1289,7 +1289,7 @@ void DiabloInitScreen()
 void SetApplicationVersions()
 {
 #ifdef __N64__
-	*BufCopy(gszProductName, "Belial 64 v1.0.2 - DevilutionX ", PROJECT_VERSION) = '\0'; // v0.8.5: version publicada
+	*BufCopy(gszProductName, "Belial 64 v1.0.3 - DevilutionX ", PROJECT_VERSION) = '\0'; // v0.8.5: version publicada
 #else
 	*BufCopy(gszProductName, PROJECT_NAME, " v", PROJECT_VERSION) = '\0';
 #endif
@@ -3662,6 +3662,11 @@ std::expected<void, std::string> LoadGameLevelSetLevel(bool firstflag, lvl_entry
 		NdsBosqueAlCargar(myPlayer);
 	if (setlvlnum == SL_BUTCHERLAIR) /* NDS-GUARIDA: portal rojo de vuelta */
 		AddMissile({ 21, 32 }, { 21, 32 }, Direction::South, MissileID::RedPortal, TARGET_MONSTERS, myPlayer, 0, 0);
+	// v1.0.3: al volver a la guarida de Lazarus ya muerto no estaba el portal rojo de salida (solo se crea al
+	// matarlo; los misiles no se guardan al salir del piso). La salida en {35, 32} si existia (InitVPTriggers),
+	// pero sin el portal no se podia elegir con el mando: el jugador quedaba encerrado.
+	if (setlvlnum == SL_VILEBETRAYER && !UseMultiplayerQuests() && Quests[Q_BETRAYER]._qvar1 >= 7)
+		AddMissile({ 35, 32 }, { 35, 32 }, Direction::South, MissileID::RedPortal, TARGET_MONSTERS, myPlayer, 0, 0);
 	IncProgress();
 	return {};
 }
